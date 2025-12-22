@@ -3,6 +3,7 @@ import {
   View,
   Text,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   StyleSheet,
   Animated,
   Modal,
@@ -336,8 +337,8 @@ const FormDropdown = ({
 
   return (
     <View style={[styles.container, containerStyle]} testID={testID}>
-      <Animated.View style={styles.animatedContainer}>
-        <View style={styles.inputContainer}>
+      <Animated.View style={styles.animatedContainer} pointerEvents="box-none">
+        <View style={styles.inputContainer} pointerEvents="box-none">
           {/* Floating Label */}
           <Animated.Text
             style={[
@@ -348,6 +349,7 @@ const FormDropdown = ({
                 color: labelColor,
               },
             ]}
+            pointerEvents="none"
           >
             {label}
             {required && <Text style={styles.requiredAsterisk}> *</Text>}
@@ -355,7 +357,7 @@ const FormDropdown = ({
 
           {/* Left Icon */}
           {leftIcon && (
-            <View style={styles.leftIconContainer}>
+            <View style={styles.leftIconContainer} pointerEvents="none">
               <MaterialCommunityIcons
                 name={leftIcon}
                 size={20}
@@ -368,7 +370,9 @@ const FormDropdown = ({
           <TouchableOpacity
             onPress={handlePress}
             disabled={disabled}
-            activeOpacity={0.8}
+            activeOpacity={0.6}
+            delayPressIn={0}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             style={styles.dropdownTrigger}
             accessible={true}
             accessibilityRole="button"
@@ -385,6 +389,7 @@ const FormDropdown = ({
                   opacity: disabled ? 0.6 : 1,
                 },
               ]}
+              pointerEvents="none"
             >
               <Text
                 style={[
@@ -400,7 +405,7 @@ const FormDropdown = ({
           </TouchableOpacity>
 
           {/* Dropdown Arrow */}
-          <View style={styles.rightIconContainer}>
+          <View style={styles.rightIconContainer} pointerEvents="none">
             <MaterialCommunityIcons
               name={isOpen ? 'chevron-up' : 'chevron-down'}
               size={24}
@@ -423,11 +428,9 @@ const FormDropdown = ({
         animationType="fade"
         onRequestClose={() => setIsOpen(false)}
       >
-        <TouchableOpacity 
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setIsOpen(false)}
-        >
+        <TouchableWithoutFeedback onPress={() => setIsOpen(false)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
           <Animated.View
             style={[
               styles.modalContent,
@@ -441,7 +444,11 @@ const FormDropdown = ({
               <Text style={styles.modalTitle}>{label}</Text>
             </View>
 
-            <ScrollView style={styles.optionsList} showsVerticalScrollIndicator={false}>
+                <ScrollView 
+                  style={styles.optionsList} 
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
               {filteredOptions.map((option, index) => {
                 const selected = isOptionSelected(option);
                 return (
@@ -449,7 +456,8 @@ const FormDropdown = ({
                     key={option.value || index}
                     style={[styles.option, selected && styles.optionSelected]}
                     onPress={() => handleSelect(option)}
-                    activeOpacity={0.7}
+                        activeOpacity={0.6}
+                        delayPressIn={0}
                     accessible={true}
                     accessibilityRole="button"
                     accessibilityLabel={`${option.label}${selected ? ', selected' : ''}`}
@@ -479,7 +487,9 @@ const FormDropdown = ({
             <TouchableOpacity
               style={styles.closeButton}
               onPress={() => setIsOpen(false)}
-              activeOpacity={0.7}
+                  activeOpacity={0.6}
+                  delayPressIn={0}
+                  hitSlop={{ top: 10, bottom: 10, left: 20, right: 20 }}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={multiSelect ? "Done selecting" : "Close dropdown"}
@@ -489,7 +499,9 @@ const FormDropdown = ({
               </Text>
             </TouchableOpacity>
           </Animated.View>
-        </TouchableOpacity>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
       </Modal>
     </View>
   );

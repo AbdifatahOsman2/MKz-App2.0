@@ -303,6 +303,7 @@ const SubmitButton = ({
         transform: [{ scale: scaleAnimation }],
         opacity: opacityAnimation,
       }}
+      pointerEvents="box-none"
     >
       <TouchableOpacity
         style={[
@@ -314,7 +315,9 @@ const SubmitButton = ({
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
         disabled={disabled || loading}
-        activeOpacity={0.9}
+        activeOpacity={0.7}
+        delayPressIn={0}
+        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
         {...otherProps}
       >
         {renderContent()}

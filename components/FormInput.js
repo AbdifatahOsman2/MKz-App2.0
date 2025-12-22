@@ -244,8 +244,8 @@ const FormInput = ({
 
   return (
     <View style={[styles.container, containerStyle]} testID={testID}>
-      <Animated.View style={styles.animatedContainer}>
-        <View style={styles.inputContainer}>
+      <Animated.View style={styles.animatedContainer} pointerEvents="box-none">
+        <View style={styles.inputContainer} pointerEvents="box-none">
           {/* Floating Label */}
           <Animated.Text
             style={[
@@ -256,6 +256,7 @@ const FormInput = ({
                 color: labelColor,
               },
             ]}
+            pointerEvents="none"
           >
             {label}
             {required && <Text style={styles.requiredAsterisk}> *</Text>}
@@ -263,7 +264,7 @@ const FormInput = ({
 
           {/* Left Icon */}
           {leftIcon && (
-            <View style={styles.leftIconContainer}>
+            <View style={styles.leftIconContainer} pointerEvents="none">
               <MaterialCommunityIcons
                 name={leftIcon}
                 size={20}
@@ -282,6 +283,7 @@ const FormInput = ({
                 shadowOpacity: shadowOpacity,
               },
             ]}
+            pointerEvents="box-none"
           >
             <TextInput
               style={styles.input}
@@ -312,9 +314,10 @@ const FormInput = ({
             {secureTextEntry && (
               <TouchableOpacity
                 onPress={() => setShowPassword(!showPassword)}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
                 style={styles.iconTouchArea}
-                activeOpacity={0.7}
+                activeOpacity={0.6}
+                delayPressIn={0}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel={showPassword ? "Hide password" : "Show password"}
@@ -339,9 +342,10 @@ const FormInput = ({
             {rightIcon && (
               <TouchableOpacity
                 onPress={onRightIconPress}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
                 style={styles.iconTouchArea}
-                activeOpacity={0.7}
+                activeOpacity={0.6}
+                delayPressIn={0}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Action button"

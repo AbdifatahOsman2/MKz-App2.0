@@ -4,6 +4,7 @@ import {
   Text,
   Modal,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   FlatList,
   StyleSheet,
   Dimensions
@@ -44,7 +45,8 @@ const CustomDropdown = ({
           onSelect(optionValue);
           setModalVisible(false);
         }}
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        delayPressIn={0}
         accessible={true}
         accessibilityRole="button"
         accessibilityLabel={displayText}
@@ -126,7 +128,9 @@ const CustomDropdown = ({
       <TouchableOpacity
         style={styles.selector}
         onPress={() => setModalVisible(true)}
-        activeOpacity={0.7}
+        activeOpacity={0.6}
+        delayPressIn={0}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         accessible={true}
         accessibilityRole="button"
         accessibilityLabel={`${label}. Current selection: ${getDisplayValue()}`}
@@ -142,22 +146,23 @@ const CustomDropdown = ({
         animationType="fade"
         onRequestClose={() => setModalVisible(false)}
       >
-        <TouchableOpacity 
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setModalVisible(false)}
-        >
+        <TouchableWithoutFeedback onPress={() => setModalVisible(false)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
           <View style={styles.modalContent}>
             <FlatList
               data={options}
               keyExtractor={(item, index) => (valueKey ? item[valueKey]?.toString() : item?.toString()) + index}
               renderItem={({ item }) => renderOption(item)}
               showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
             />
             <TouchableOpacity
               style={styles.closeButton}
               onPress={() => setModalVisible(false)}
-              activeOpacity={0.7}
+                  activeOpacity={0.6}
+                  delayPressIn={0}
+                  hitSlop={{ top: 10, bottom: 10, left: 20, right: 20 }}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Close selection menu"
@@ -165,7 +170,9 @@ const CustomDropdown = ({
               <Text style={styles.closeText}>Close</Text>
             </TouchableOpacity>
           </View>
-        </TouchableOpacity>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
       </Modal>
     </View>
   );

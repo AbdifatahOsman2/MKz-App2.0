@@ -261,7 +261,7 @@ const AdminListScreen = ({
         <View style={styles.detailRow}>
           <MaterialCommunityIcons name="account-group" size={14} color={theme.muted} />
           <Text style={[styles.detailText, { color: theme.muted }]}>
-            Capacity: {typeof classItem.capacity === 'object' ? (classItem.capacity?.value || classItem.capacity?.label || 'Not set') : (classItem.capacity || 'Not set')}
+            Students: {classItem.students?.length || 0} (Expected: {classItem.expectedStudents || classItem.capacity || 'N/A'})
           </Text>
         </View>
         

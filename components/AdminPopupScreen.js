@@ -4,10 +4,12 @@ import {
   Text,
   Modal,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   ScrollView,
   StyleSheet,
   Alert,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Dimensions
 } from 'react-native';
@@ -28,7 +30,8 @@ const AdminPopupScreen = ({
   data = null,
   onSave,
   onDelete,
-  classes = [] // Available classes for student form
+  classes = [], // Available classes for student form
+  teachers = [] // Available teachers for class assignment
 }) => {
   const { theme } = useTheme();
   const [formData, setFormData] = useState({});
@@ -370,7 +373,9 @@ const AdminPopupScreen = ({
                   const simplePassword = Math.random().toString(36).slice(-8);
                   handleInputChange('password', simplePassword);
                 }}
-                activeOpacity={0.7}
+                activeOpacity={0.6}
+                delayPressIn={0}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
                 <MaterialCommunityIcons name="refresh" size={16} color={theme.secondaryGreen} />
                 <Text style={[styles.generateButtonText, { color: theme.secondaryGreen }]}>
@@ -431,7 +436,8 @@ const AdminPopupScreen = ({
                 }
               ]}
               onPress={() => handleInputChange('specialization', 'Quran')}
-              activeOpacity={0.7}
+              activeOpacity={0.6}
+              delayPressIn={0}
             >
               <MaterialCommunityIcons 
                 name="book-open-variant" 
@@ -456,7 +462,8 @@ const AdminPopupScreen = ({
                 }
               ]}
               onPress={() => handleInputChange('specialization', 'Arabic')}
-              activeOpacity={0.7}
+              activeOpacity={0.6}
+              delayPressIn={0}
             >
               <MaterialCommunityIcons 
                 name="alphabetical" 
@@ -583,9 +590,12 @@ const AdminPopupScreen = ({
           <View style={styles.viewGrid}>
             <View style={[styles.viewGridItem, { backgroundColor: theme.card }]}>
               <MaterialCommunityIcons name="account-group" size={20} color={theme.secondaryGreen} />
-              <Text style={[styles.viewGridLabel, { color: theme.muted }]}>Students</Text>
+              <Text style={[styles.viewGridLabel, { color: theme.muted }]}>Enrolled</Text>
               <Text style={[styles.viewGridValue, { color: theme.primary }]}>
-                {formData.students?.length || 0} / {formData.capacity || 0}
+                {formData.students?.length || 0}
+              </Text>
+              <Text style={[styles.viewGridSubtext, { color: theme.muted }]}>
+                (Expected: {formData.expectedStudents || formData.capacity || 'N/A'})
               </Text>
             </View>
 
@@ -605,7 +615,11 @@ const AdminPopupScreen = ({
               <Text style={[styles.viewSectionLabel, { color: theme.muted }]}>Assigned Teacher</Text>
             </View>
             <Text style={[styles.viewSectionValue, { color: theme.primary }]}>
-              {formData.teacherId || 'Not assigned'}
+              {(() => {
+                if (!formData.teacherId) return 'Not assigned';
+                const teacher = teachers.find(t => t.email === formData.teacherId);
+                return teacher ? (teacher.name || teacher.displayName || formData.teacherId) : formData.teacherId;
+              })()}
             </Text>
           </View>
 
@@ -687,13 +701,18 @@ const AdminPopupScreen = ({
         <View style={styles.rowContainer}>
           <View style={styles.halfWidth}>
       <FormInput
-        label="Capacity"
-        value={formData.capacity?.toString() || ''}
-        onChangeText={(value) => handleInputChange('capacity', parseInt(value) || 0)}
-              placeholder="Max students"
+        label="Expected Students"
+        value={(formData.expectedStudents || formData.capacity)?.toString() || ''}
+        onChangeText={(value) => {
+          const num = parseInt(value) || 0;
+          handleInputChange('expectedStudents', num);
+          handleInputChange('capacity', num);
+        }}
+              placeholder="Suggested class size"
         keyboardType="numeric"
               editable={true}
               required={true}
+              hint="This is a suggestion, not a limit"
             />
           </View>
           
@@ -718,13 +737,24 @@ const AdminPopupScreen = ({
           </View>
         </View>
       
-      <FormInput
-        label="Teacher Email"
-        value={formData.teacherId || ''}
-        onChangeText={(value) => handleInputChange('teacherId', value)}
-        placeholder="Assigned teacher's email"
-        keyboardType="email-address"
-          editable={true}
+      <FormDropdown
+        label="Assign Teacher"
+        value={(() => {
+          const teacherEmail = formData.teacherId;
+          if (!teacherEmail) return null;
+          const teacher = teachers.find(t => t.email === teacherEmail);
+          return teacher ? { 
+            label: teacher.name || teacher.displayName || teacher.email, 
+            value: teacher.email 
+          } : { label: teacherEmail, value: teacherEmail };
+        })()}
+        onSelect={(option) => handleInputChange('teacherId', option?.value || '')}
+        options={teachers.map(t => ({
+          label: t.name || t.displayName || t.email,
+          value: t.email
+        }))}
+        placeholder="Select a teacher"
+        disabled={false}
       />
       
       <FormInput
@@ -805,7 +835,10 @@ const AdminPopupScreen = ({
               </Text>
               {studentClass.teacherId && (
                 <Text style={[styles.viewSectionValue, { color: theme.muted, fontSize: 14 }]}>
-                  Teacher: {studentClass.teacherId}
+                  Teacher: {(() => {
+                    const teacher = teachers.find(t => t.email === studentClass.teacherId);
+                    return teacher ? (teacher.name || teacher.displayName || studentClass.teacherId) : studentClass.teacherId;
+                  })()}
                 </Text>
               )}
             </View>
@@ -817,8 +850,14 @@ const AdminPopupScreen = ({
               <MaterialCommunityIcons name="book-open-variant" size={20} color={theme.secondaryGreen} />
               <Text style={[styles.viewGridLabel, { color: theme.muted }]}>Study Focus</Text>
               <Text style={[styles.viewGridValue, { color: theme.primary, fontSize: 14 }]}>
-                {formData.studyType === 'quran' ? 'Quran' : 
-                 formData.studyType === 'arabic' ? 'Arabic' : 'Both'}
+                {(() => {
+                  const type = typeof formData.studyType === 'object' 
+                    ? formData.studyType?.value 
+                    : formData.studyType;
+                  const normalized = type ? type.toLowerCase() : '';
+                  return normalized === 'quran' ? 'Quran' : 
+                         normalized === 'arabic' ? 'Arabic' : 'Both';
+                })()}
               </Text>
             </View>
 
@@ -976,10 +1015,14 @@ const AdminPopupScreen = ({
           label="Assign to Class"
           value={typeof formData.classId === 'object' ? formData.classId.value : (formData.classId || '')}
           onSelect={handleClassSelect}
-          options={classes.map(cls => ({
-            label: `${cls.name} (${cls.teacherId || 'No teacher'})`,
+          options={classes.map(cls => {
+            const teacher = teachers.find(t => t.email === cls.teacherId);
+            const teacherName = teacher ? (teacher.name || teacher.displayName) : cls.teacherId;
+            return {
+              label: `${cls.name} (${teacherName || 'No teacher'})`,
             value: cls.id
-          }))}
+            };
+          })}
           placeholder="Select a class"
           disabled={false}
         />
@@ -989,19 +1032,21 @@ const AdminPopupScreen = ({
       <FormDropdown
         label="Study Focus"
         value={(() => {
-          const val = typeof formData.studyType === 'object' ? formData.studyType?.value : formData.studyType;
+          let val = typeof formData.studyType === 'object' ? formData.studyType?.value : formData.studyType;
+          // Normalize casing for comparison
+          if (val) val = val.charAt(0).toUpperCase() + val.slice(1).toLowerCase();
           const options = [
-            { label: 'Quran Memorization', value: 'quran' },
-            { label: 'Arabic Learning', value: 'arabic' },
-            { label: 'Both', value: 'both' }
+            { label: 'Quran Memorization', value: 'Quran' },
+            { label: 'Arabic Learning', value: 'Arabic' },
+            { label: 'Both', value: 'Both' }
           ];
           return options.find(opt => opt.value === val) || options[0];
         })()}
         onSelect={(option) => handleInputChange('studyType', option?.value || option)}
         options={[
-          { label: 'Quran Memorization', value: 'quran' },
-          { label: 'Arabic Learning', value: 'arabic' },
-          { label: 'Both', value: 'both' }
+          { label: 'Quran Memorization', value: 'Quran' },
+          { label: 'Arabic Learning', value: 'Arabic' },
+          { label: 'Both', value: 'Both' }
         ]}
               disabled={false}
           />
@@ -1055,7 +1100,9 @@ const AdminPopupScreen = ({
             <TouchableOpacity 
               style={styles.closeButton}
               onPress={onClose}
-              activeOpacity={0.7}
+              activeOpacity={0.6}
+              delayPressIn={0}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
               <MaterialCommunityIcons name="close" size={24} color={theme.muted} />
             </TouchableOpacity>
@@ -1064,10 +1111,20 @@ const AdminPopupScreen = ({
               {getModalTitle()}
             </Text>
             
-            <View style={styles.placeholder} />
+            {/* Keyboard dismiss button */}
+            <TouchableOpacity 
+              style={styles.keyboardDismissButton}
+              onPress={() => Keyboard.dismiss()}
+              activeOpacity={0.6}
+              delayPressIn={0}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <MaterialCommunityIcons name="keyboard-off" size={22} color={theme.muted} />
+            </TouchableOpacity>
           </View>
         </View>
 
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
         <ScrollView 
           style={[styles.content, { backgroundColor: theme.background }]}
           showsVerticalScrollIndicator={false}
@@ -1077,6 +1134,7 @@ const AdminPopupScreen = ({
             {renderForm()}
           </View>
         </ScrollView>
+        </TouchableWithoutFeedback>
 
         {mode !== 'view' && (
           <View style={[styles.footer, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
@@ -1096,7 +1154,9 @@ const AdminPopupScreen = ({
                 <TouchableOpacity
                   style={[styles.deleteButton, { backgroundColor: theme.error + '20' }]}
                   onPress={handleDelete}
-                  activeOpacity={0.7}
+                  activeOpacity={0.6}
+                  delayPressIn={0}
+                  hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                 >
                   <MaterialCommunityIcons name="delete" size={18} color={theme.error} />
                   <Text style={[styles.deleteButtonText, { color: theme.error }]}>Delete</Text>
@@ -1148,8 +1208,8 @@ const styles = StyleSheet.create({
     fontFamily: 'IBMPlexSans_600SemiBold',
     textAlign: 'center',
   },
-  placeholder: {
-    width: 40,
+  keyboardDismissButton: {
+    padding: 8,
   },
   content: {
     flex: 1,
@@ -1255,6 +1315,11 @@ const styles = StyleSheet.create({
   viewGridValue: {
     fontSize: 20,
     fontFamily: 'IBMPlexSans_700Bold',
+  },
+  viewGridSubtext: {
+    fontSize: 11,
+    fontFamily: 'IBMPlexSans_400Regular',
+    marginTop: -4,
   },
   statusBadge: {
     flexDirection: 'row',

@@ -1,8 +1,8 @@
 // Firebase configuration and initialization
-import { initializeApp } from "firebase/app";
+import { initializeApp, getApps, getApp } from "firebase/app";
 import { Platform } from 'react-native';
 import { getFirestore, doc, updateDoc, arrayUnion, arrayRemove, getDoc, Timestamp, deleteField, deleteDoc, writeBatch, collection, query, where, getDocs, addDoc, setDoc } from 'firebase/firestore';
-import { deleteUser, createUserWithEmailAndPassword } from 'firebase/auth';
+import { deleteUser, createUserWithEmailAndPassword, updatePassword, signOut } from 'firebase/auth';
 
 const firebaseConfig = {
   apiKey: "AIzaSyC1nAXz9qN3hj6cIyq1lyl3jzc96VDiKaU",
@@ -18,22 +18,52 @@ const app = initializeApp(firebaseConfig);
 
 // Platform-specific auth initialization
 let auth;
+let secondaryAuth; // Secondary auth for creating users without affecting main auth state
+
 if (Platform.OS === 'web') {
   // Web-specific auth initialization
   const { getAuth } = require('firebase/auth');
   auth = getAuth(app);
+  
+  // Create secondary app for user creation (doesn't affect main auth state)
+  let secondaryApp;
+  try {
+    secondaryApp = getApps().find(a => a.name === 'secondary') || initializeApp(firebaseConfig, 'secondary');
+  } catch (e) {
+    secondaryApp = getApp('secondary');
+  }
+  secondaryAuth = getAuth(secondaryApp);
 } else {
   // React Native specific auth initialization
-  const { initializeAuth, getReactNativePersistence } = require('firebase/auth');
+  const { initializeAuth, getReactNativePersistence, getAuth } = require('firebase/auth');
   const ReactNativeAsyncStorage = require('@react-native-async-storage/async-storage').default;
   
   auth = initializeAuth(app, {
     persistence: getReactNativePersistence(ReactNativeAsyncStorage)
   });
+  
+  // Create secondary app for user creation (doesn't affect main auth state)
+  let secondaryApp;
+  try {
+    secondaryApp = getApps().find(a => a.name === 'secondary') || initializeApp(firebaseConfig, 'secondary');
+  } catch (e) {
+    secondaryApp = getApp('secondary');
+  }
+  secondaryAuth = getAuth(secondaryApp);
 }
 
 export { auth };
 export const db = getFirestore(app);
+
+// Generate secure random password
+const generateSecurePassword = (length = 8) => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  let password = '';
+  for (let i = 0; i < length; i++) {
+    password += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return password;
+};
 
 // Classes functions
 export async function createClass({ name, teacherId, ...meta }) {
@@ -689,12 +719,15 @@ export const getPaymentsByFamily = async (familyCode, period = null) => {
 
 export const createTeacherAccount = async (teacherData) => {
   try {
-    // Generate a temporary password
-    const tempPassword = 'teacher123';
+    // Generate a secure one-time password
+    const tempPassword = teacherData.password || generateSecurePassword(8);
     
-    // Create Firebase Auth user
-    const userCredential = await createUserWithEmailAndPassword(auth, teacherData.email, tempPassword);
+    // Create Firebase Auth user using SECONDARY auth (prevents admin logout)
+    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, teacherData.email, tempPassword);
     const user = userCredential.user;
+    
+    // Sign out from secondary auth immediately (cleanup)
+    await signOut(secondaryAuth);
     
     // Create teacher profile in Firestore
     const teacherProfile = {
@@ -710,7 +743,7 @@ export const createTeacherAccount = async (teacherData) => {
       emergencyPhone: teacherData.emergencyPhone || '',
       address: teacherData.address || '',
       salary: teacherData.salary || '',
-      status: teacherData.status || 'active',
+      status: 'active', // Always active on creation
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       createdBy: 'admin', // Indicate this was created by admin
@@ -742,6 +775,31 @@ export const updateTeacherAccount = async (teacherId, teacherData) => {
   }
 };
 
+/**
+ * Update teacher password and mark firstLogin as false
+ * @param {Object} user - Firebase Auth user object (currently logged in)
+ * @param {string} newPassword - New password to set
+ * @returns {boolean} Success status
+ */
+export const updateTeacherPassword = async (user, newPassword) => {
+  try {
+    // Update Firebase Auth password
+    await updatePassword(user, newPassword);
+    
+    // Update Firestore to mark firstLogin as false
+    const userRef = doc(db, 'users', user.uid);
+    await updateDoc(userRef, {
+      firstLogin: false,
+      passwordChangedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+    
+    return true;
+  } catch (error) {
+    throw error;
+  }
+};
+
 export const deleteTeacherAccount = async (teacherData) => {
   try {
     // Delete from Firestore
@@ -760,10 +818,13 @@ export const createClassRecord = async (classData) => {
     const newClass = {
       name: classData.name,
       description: classData.description || '',
-      capacity: parseInt(classData.capacity) || 20,
+      // Use expectedStudents as a suggestion, not a hard limit
+      expectedStudents: parseInt(classData.expectedStudents || classData.capacity) || 20,
+      // Keep capacity for backward compatibility but it's not enforced
+      capacity: parseInt(classData.expectedStudents || classData.capacity) || 20,
       teacherId: classData.teacherId || '',
       schedule: classData.schedule || '',
-      status: classData.status || 'active',
+      status: 'active', // Always active on creation
       students: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -780,9 +841,12 @@ export const createClassRecord = async (classData) => {
 export const updateClassRecord = async (classId, classData) => {
   try {
     const classRef = doc(db, 'classes', classId);
+    // Use expectedStudents as the primary field, capacity for backward compatibility
+    const expectedValue = parseInt(classData.expectedStudents || classData.capacity);
     const updateData = {
       ...classData,
-      capacity: classData.capacity ? parseInt(classData.capacity) : undefined,
+      expectedStudents: expectedValue || undefined,
+      capacity: expectedValue || undefined,
       updatedAt: new Date().toISOString()
     };
     
@@ -814,7 +878,7 @@ export const createStudentRecord = async (studentData) => {
       parentPhone: studentData.parentPhone || '',
       classId: studentData.classId || '',
       studyType: studentData.studyType || 'Quran',
-      status: studentData.status || 'active',
+      status: 'active', // Always set new students as active
       lessons: [],
       attendance: {},
       behavior: {},
@@ -1471,6 +1535,105 @@ export const adminResetAllBehavior = async () => {
     await batch.commit();
     return { resetCount: students.length, month: currentMonth };
   } catch (error) {
+    throw error;
+  }
+};
+
+/**
+ * Admin: Set all students to active status
+ * This updates all students in the database to have status: 'active'
+ */
+export const adminSetAllStudentsActive = async () => {
+  try {
+    const students = await getAllStudents();
+    const batch = writeBatch(db);
+    let updatedCount = 0;
+    
+    for (const student of students) {
+      // Only update if not already active
+      if (student.status !== 'active') {
+        const studentRef = doc(db, 'students', student.id);
+        batch.update(studentRef, {
+          status: 'active',
+          updatedAt: new Date().toISOString()
+        });
+        updatedCount++;
+      }
+    }
+    
+    if (updatedCount > 0) {
+      await batch.commit();
+    }
+    
+    return { 
+      totalStudents: students.length, 
+      updatedCount,
+      message: updatedCount > 0 
+        ? `${updatedCount} student(s) set to active` 
+        : 'All students were already active'
+    };
+  } catch (error) {
+    throw error;
+  }
+};
+
+/**
+ * Admin: Cleanup student studyType values
+ * Fixes any students that have studyType stored as an object instead of a string
+ * Also normalizes casing to 'Quran' or 'Arabic'
+ */
+export const cleanupStudentStudyTypes = async () => {
+  try {
+    const students = await getAllStudents();
+    const batch = writeBatch(db);
+    let fixedCount = 0;
+    
+    for (const student of students) {
+      let needsUpdate = false;
+      let newStudyType = student.studyType;
+      
+      // Check if studyType is an object and extract the value
+      if (typeof student.studyType === 'object' && student.studyType !== null) {
+        newStudyType = student.studyType.value || student.studyType.label || 'Quran';
+        needsUpdate = true;
+      }
+      
+      // Normalize casing if it's a string
+      if (typeof newStudyType === 'string') {
+        const normalized = newStudyType.charAt(0).toUpperCase() + newStudyType.slice(1).toLowerCase();
+        // Ensure it's one of the valid values
+        if (normalized !== 'Quran' && normalized !== 'Arabic' && normalized !== 'Both') {
+          newStudyType = 'Quran'; // Default to Quran if invalid
+          needsUpdate = true;
+        } else if (newStudyType !== normalized) {
+          newStudyType = normalized;
+          needsUpdate = true;
+        }
+      }
+      
+      if (needsUpdate) {
+        const studentRef = doc(db, 'students', student.id);
+        batch.update(studentRef, {
+          studyType: newStudyType,
+          updatedAt: new Date().toISOString()
+        });
+        fixedCount++;
+      }
+    }
+    
+    if (fixedCount > 0) {
+      await batch.commit();
+    }
+    
+    return { 
+      totalStudents: students.length, 
+      fixedCount,
+      message: fixedCount > 0 
+        ? `Fixed studyType for ${fixedCount} student(s)` 
+        : 'All students have valid studyType values'
+    };
+  } catch (error) {
+    console.error('Error cleaning up studyTypes:', error);
     throw error;
   }
 };

@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
-import { View, StyleSheet, Alert, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { View, StyleSheet, Alert, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, TouchableWithoutFeedback, Keyboard } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { collection, query, where, getDocs, doc, setDoc } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
@@ -92,6 +93,11 @@ const FamilyCodeLogin = ({ navigation }) => {
     scrollContent: {
       flexGrow: 1,
     },
+    keyboardDismissRow: {
+      alignItems: 'flex-end',
+      paddingTop: 50,
+      paddingRight: 24,
+    },
     form: {
       marginBottom: 32,
     },
@@ -106,12 +112,24 @@ const FamilyCodeLogin = ({ navigation }) => {
       style={styles.container} 
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
       <ScrollView 
         style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+          {/* Keyboard dismiss button */}
+          <View style={styles.keyboardDismissRow}>
+            <TouchableOpacity 
+              onPress={Keyboard.dismiss}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <MaterialCommunityIcons name="keyboard-off" size={22} color={theme.muted} />
+            </TouchableOpacity>
+          </View>
+          
         <View style={styles.content}>
           <LogoHeader 
             title="Welcome to MKZ"
@@ -164,6 +182,7 @@ const FamilyCodeLogin = ({ navigation }) => {
           <View style={styles.bottomSpacer} />
         </View>
       </ScrollView>
+      </TouchableWithoutFeedback>
     </KeyboardAvoidingView>
   );
 };

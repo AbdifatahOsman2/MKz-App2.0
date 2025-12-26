@@ -1,11 +1,11 @@
 import React, { useState, useContext, useRef } from 'react';
-import { View, Text, StyleSheet, Alert, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Alert, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, TouchableWithoutFeedback, Keyboard, Modal } from 'react-native';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
-import { auth, db } from '../firebase';
+import { auth, db, updateTeacherPassword } from '../firebase';
 import FormInput from '../components/FormInput';
 import FormSection from '../components/FormSection';
 import SubmitButton from '../components/SubmitButton';
@@ -23,6 +23,16 @@ const Login = ({ navigation }) => {
 
   // Form refs for keyboard navigation
   const passwordRef = useRef(null);
+  const newPasswordRef = useRef(null);
+  const confirmPasswordRef = useRef(null);
+
+  // First login password change states
+  const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordChangeLoading, setPasswordChangeLoading] = useState(false);
+  const [passwordChangeErrors, setPasswordChangeErrors] = useState({});
+  const [pendingUserData, setPendingUserData] = useState(null);
 
   const createUserProfile = async (user, userType) => {
     try {
@@ -63,6 +73,26 @@ const Login = ({ navigation }) => {
     return Object.keys(newErrors).length === 0;
   };
 
+  // Validate password change form
+  const validatePasswordChange = () => {
+    const errors = {};
+
+    if (!newPassword) {
+      errors.newPassword = 'New password is required';
+    } else if (newPassword.length < 6) {
+      errors.newPassword = 'Password must be at least 6 characters';
+    }
+
+    if (!confirmPassword) {
+      errors.confirmPassword = 'Please confirm your password';
+    } else if (newPassword !== confirmPassword) {
+      errors.confirmPassword = 'Passwords do not match';
+    }
+
+    setPasswordChangeErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
   const handleTeacherLogin = async () => {
     if (!validateForm()) {
       return;
@@ -89,7 +119,14 @@ const Login = ({ navigation }) => {
           );
           return;
         }
+        
+        // Check if this is first login and user needs to change password
+        if (userData.firstLogin === true && userData.type === 'teacher') {
+          setPendingUserData(userData);
+          setShowPasswordChangeModal(true);
+        } else {
         completeLogin(userData);
+        }
       } else {
         Alert.alert(
           'First Time Login',
@@ -142,12 +179,82 @@ const Login = ({ navigation }) => {
     }
   };
 
+  const handlePasswordChange = async () => {
+    if (!validatePasswordChange()) {
+      return;
+    }
+
+    setPasswordChangeLoading(true);
+    try {
+      const currentUser = auth.currentUser;
+      
+      if (!currentUser) {
+        Alert.alert('Error', 'Session expired. Please log in again.');
+        setShowPasswordChangeModal(false);
+        return;
+      }
+
+      // Update password using the firebase function
+      await updateTeacherPassword(currentUser, newPassword);
+      
+      // Close modal and complete login
+      setShowPasswordChangeModal(false);
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordChangeErrors({});
+      
+      Alert.alert(
+        'Password Updated',
+        'Your password has been successfully changed.',
+        [{ text: 'OK', onPress: () => completeLogin({ ...pendingUserData, firstLogin: false }) }]
+      );
+    } catch (error) {
+      let errorMessage = 'Failed to update password';
+      
+      if (error.code === 'auth/weak-password') {
+        errorMessage = 'Password is too weak. Please choose a stronger password.';
+      } else if (error.code === 'auth/requires-recent-login') {
+        errorMessage = 'Session expired. Please log in again.';
+        await auth.signOut();
+        setShowPasswordChangeModal(false);
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+      
+      Alert.alert('Error', errorMessage);
+    } finally {
+      setPasswordChangeLoading(false);
+    }
+  };
+
+  const handleCancelPasswordChange = async () => {
+    Alert.alert(
+      'Cancel Password Change?',
+      'You must change your password before continuing. Would you like to log out?',
+      [
+        { text: 'Stay', style: 'cancel' },
+        { 
+          text: 'Log Out', 
+          style: 'destructive',
+          onPress: async () => {
+            await auth.signOut();
+            setShowPasswordChangeModal(false);
+            setNewPassword('');
+            setConfirmPassword('');
+            setPasswordChangeErrors({});
+            setPendingUserData(null);
+          }
+        }
+      ]
+    );
+  };
+
   const completeLogin = (userData) => {
     setSuccess(true);
     
     // Show success state briefly then navigate
     setTimeout(() => {
-      Alert.alert('Success', `Welcome back, ${userData.displayName}!`);
+      Alert.alert('Success', `Welcome back, ${userData.displayName || userData.name}!`);
     }, 1000);
   };
 
@@ -160,11 +267,15 @@ const Login = ({ navigation }) => {
       paddingTop: 60,
       paddingBottom: 20,
       paddingHorizontal: 24,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
     },
     backButton: {
-      alignSelf: 'flex-start',
       padding: 8,
-      marginBottom: 20,
+    },
+    keyboardDismissBtn: {
+      padding: 8,
     },
     content: {
       flex: 1,
@@ -177,17 +288,127 @@ const Login = ({ navigation }) => {
     form: {
       marginBottom: 32,
     },
-
     bottomSpacer: {
       height: 40,
     },
+    // Password Change Modal Styles
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.6)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+    },
+    modalContent: {
+      backgroundColor: theme.card,
+      borderRadius: 20,
+      width: '100%',
+      maxWidth: 400,
+      shadowColor: '#000',
+      shadowOpacity: 0.25,
+      shadowOffset: { width: 0, height: 4 },
+      shadowRadius: 16,
+      elevation: 10,
+    },
+    modalHeader: {
+      alignItems: 'center',
+      paddingTop: 24,
+      paddingHorizontal: 24,
+      paddingBottom: 16,
+    },
+    modalIconContainer: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: '#FFA500' + '15',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 16,
+    },
+    modalTitle: {
+      fontSize: 20,
+      fontFamily: 'IBMPlexSans_700Bold',
+      color: theme.primary,
+      textAlign: 'center',
+      marginBottom: 8,
+    },
+    modalSubtitle: {
+      fontSize: 14,
+      fontFamily: 'IBMPlexSans_400Regular',
+      color: theme.muted,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    modalBody: {
+      paddingHorizontal: 24,
+      paddingVertical: 16,
+    },
+    modalFooter: {
+      padding: 24,
+      paddingTop: 8,
+      gap: 12,
+    },
+    changePasswordButton: {
+      backgroundColor: theme.secondaryGreen || '#22C55E',
+      paddingVertical: 14,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    changePasswordButtonDisabled: {
+      opacity: 0.6,
+    },
+    changePasswordButtonText: {
+      fontSize: 16,
+      fontFamily: 'IBMPlexSans_600SemiBold',
+      color: '#fff',
+    },
+    cancelButton: {
+      paddingVertical: 14,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.background,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    cancelButtonText: {
+      fontSize: 16,
+      fontFamily: 'IBMPlexSans_600SemiBold',
+      color: theme.muted,
+    },
+    requirementsList: {
+      backgroundColor: theme.background,
+      borderRadius: 12,
+      padding: 16,
+      marginTop: 8,
+    },
+    requirementItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 8,
+    },
+    requirementText: {
+      fontSize: 13,
+      fontFamily: 'IBMPlexSans_400Regular',
+      color: theme.muted,
+    },
+    requirementTextMet: {
+      color: theme.secondaryGreen || '#22C55E',
+    },
   });
+
+  // Check password requirements
+  const passwordLengthMet = newPassword.length >= 6;
+  const passwordsMatch = newPassword === confirmPassword && confirmPassword.length > 0;
 
   return (
     <KeyboardAvoidingView 
       style={styles.container} 
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
       <ScrollView 
         style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
@@ -201,6 +422,15 @@ const Login = ({ navigation }) => {
           >
             <MaterialCommunityIcons name="arrow-left" size={24} color={theme.primary} />
           </TouchableOpacity>
+            {/* Keyboard dismiss button */}
+            <TouchableOpacity 
+              style={styles.keyboardDismissBtn}
+              onPress={Keyboard.dismiss}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <MaterialCommunityIcons name="keyboard-off" size={22} color={theme.muted} />
+            </TouchableOpacity>
         </View>
 
         <View style={styles.content}>
@@ -272,6 +502,128 @@ const Login = ({ navigation }) => {
           <View style={styles.bottomSpacer} />
         </View>
       </ScrollView>
+      </TouchableWithoutFeedback>
+
+      {/* Password Change Modal - Shown on First Login */}
+      <Modal
+        visible={showPasswordChangeModal}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCancelPasswordChange}
+      >
+        <KeyboardAvoidingView 
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.modalContent}>
+            {/* Header */}
+            <View style={styles.modalHeader}>
+              <View style={styles.modalIconContainer}>
+                <MaterialCommunityIcons 
+                  name="lock-reset" 
+                  size={32} 
+                  color="#FFA500" 
+                />
+              </View>
+              <Text style={styles.modalTitle}>Change Your Password</Text>
+              <Text style={styles.modalSubtitle}>
+                For security reasons, you must set a new password before continuing.
+              </Text>
+            </View>
+
+            {/* Body */}
+            <View style={styles.modalBody}>
+              <FormInput
+                ref={newPasswordRef}
+                label="New Password"
+                value={newPassword}
+                onChangeText={setNewPassword}
+                error={passwordChangeErrors.newPassword}
+                hint="Choose a strong password"
+                leftIcon="lock"
+                secureTextEntry
+                required
+                editable={!passwordChangeLoading}
+                returnKeyType="next"
+                onSubmitEditing={() => confirmPasswordRef.current?.focus()}
+              />
+
+              <FormInput
+                ref={confirmPasswordRef}
+                label="Confirm Password"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                error={passwordChangeErrors.confirmPassword}
+                hint="Re-enter your new password"
+                leftIcon="lock-check"
+                secureTextEntry
+                required
+                editable={!passwordChangeLoading}
+                returnKeyType="done"
+                onSubmitEditing={handlePasswordChange}
+              />
+
+              {/* Password Requirements */}
+              <View style={styles.requirementsList}>
+                <View style={styles.requirementItem}>
+                  <MaterialCommunityIcons 
+                    name={passwordLengthMet ? 'check-circle' : 'circle-outline'} 
+                    size={18} 
+                    color={passwordLengthMet ? (theme.secondaryGreen || '#22C55E') : theme.muted} 
+                  />
+                  <Text style={[
+                    styles.requirementText,
+                    passwordLengthMet && styles.requirementTextMet
+                  ]}>
+                    At least 6 characters
+                  </Text>
+                </View>
+                <View style={[styles.requirementItem, { marginBottom: 0 }]}>
+                  <MaterialCommunityIcons 
+                    name={passwordsMatch ? 'check-circle' : 'circle-outline'} 
+                    size={18} 
+                    color={passwordsMatch ? (theme.secondaryGreen || '#22C55E') : theme.muted} 
+                  />
+                  <Text style={[
+                    styles.requirementText,
+                    passwordsMatch && styles.requirementTextMet
+                  ]}>
+                    Passwords match
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Footer */}
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={[
+                  styles.changePasswordButton,
+                  passwordChangeLoading && styles.changePasswordButtonDisabled
+                ]}
+                onPress={handlePasswordChange}
+                disabled={passwordChangeLoading}
+                activeOpacity={0.8}
+              >
+                {passwordChangeLoading ? (
+                  <Text style={styles.changePasswordButtonText}>Updating...</Text>
+                ) : (
+                  <Text style={styles.changePasswordButtonText}>Set New Password</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.cancelButton}
+                onPress={handleCancelPasswordChange}
+                disabled={passwordChangeLoading}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelButtonText}>Log Out Instead</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };

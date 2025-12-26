@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, Alert, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Alert, KeyboardAvoidingView, Platform, TouchableOpacity, TouchableWithoutFeedback, Keyboard, Animated } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { useTheme } from '../context/ThemeContext';
 import { addDoc, collection, updateDoc, doc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
@@ -8,7 +9,6 @@ import FormInput from '../components/FormInput';
 import FormSection from '../components/FormSection';
 import FormDropdown from '../components/FormDropdown';
 import SubmitButton from '../components/SubmitButton';
-import PageHeader from '../components/PageHeader';
 import LogoHeader from '../components/LogoHeader';
 
 const CreateStudent = ({ route, navigation }) => {
@@ -35,6 +35,56 @@ const CreateStudent = ({ route, navigation }) => {
   const phoneRef = useRef(null);
   const familyCodeRef = useRef(null);
   const scheduleRef = useRef(null);
+  
+  // Animation refs for button
+  const buttonScale = useRef(new Animated.Value(1)).current;
+  const buttonOpacity = useRef(new Animated.Value(1)).current;
+  const scrollY = useRef(0);
+  const isButtonCompact = useRef(false);
+  
+  // Check if form is complete for animation
+  const isFormComplete = firstName.trim() && lastName.trim() && age.trim() && gender && familyCode.trim().length >= 3 && (hasCompletedArabic || studyType);
+  
+  // Animate button based on scroll
+  const handleScroll = (event) => {
+    const currentScrollY = event.nativeEvent.contentOffset.y;
+    const shouldBeCompact = currentScrollY > 100;
+    
+    if (shouldBeCompact !== isButtonCompact.current) {
+      isButtonCompact.current = shouldBeCompact;
+      Animated.parallel([
+        Animated.spring(buttonScale, {
+          toValue: shouldBeCompact ? 0.9 : 1,
+          friction: 8,
+          tension: 100,
+          useNativeDriver: true,
+        }),
+        Animated.timing(buttonOpacity, {
+          toValue: shouldBeCompact ? 0.95 : 1,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+    scrollY.current = currentScrollY;
+  };
+  
+  // Subtle haptic feedback on button press
+  const triggerHaptic = async (type = 'light') => {
+    try {
+      if (Platform.OS !== 'web') {
+        if (type === 'success') {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } else if (type === 'error') {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        } else {
+          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        }
+      }
+    } catch (e) {
+      // Haptics not available
+    }
+  };
 
   // Validation function
   const validateForm = () => {
@@ -76,7 +126,10 @@ const CreateStudent = ({ route, navigation }) => {
   };
 
   const handleSubmit = async () => {
+    triggerHaptic('light');
+    
     if (!validateForm()) {
+      triggerHaptic('error');
       return;
     }
 
@@ -151,6 +204,7 @@ const CreateStudent = ({ route, navigation }) => {
       });
 
       setSuccess(true);
+      triggerHaptic('success');
       
       // Navigate back after success animation
       setTimeout(() => {
@@ -180,9 +234,32 @@ const CreateStudent = ({ route, navigation }) => {
       backgroundColor: theme.background,
       flex: 1,
     },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+      paddingTop: 65,
+      paddingBottom: 16,
+    },
+    backButton: {
+      padding: 8,
+      borderRadius: 8,
+      marginRight: 12,
+    },
+    headerTitle: {
+      fontSize: 22,
+      fontFamily: 'IBMPlexSans_700Bold',
+      color: theme.primary,
+      flex: 1,
+    },
+    keyboardButton: {
+      padding: 8,
+      borderRadius: 8,
+      backgroundColor: theme.background,
+    },
     scrollContent: {
       flexGrow: 1,
-      paddingBottom: 100,
+      paddingBottom: 120,
     },
     form: {
       paddingHorizontal: 20,
@@ -242,9 +319,28 @@ const CreateStudent = ({ route, navigation }) => {
       transform: [{ translateX: 20 }],
     },
     buttonContainer: {
-      paddingHorizontal: 20,
-      paddingBottom: 20,
-      marginTop: 20,
+      position: 'absolute',
+      bottom: Platform.OS === 'ios' ? 34 : 20,
+      left: 20,
+      right: 20,
+      borderRadius: 16,
+    },
+    formCompleteIndicator: {
+      position: 'absolute',
+      top: -10,
+      right: 8,
+      backgroundColor: theme.secondaryGreen,
+      borderRadius: 12,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    formCompleteText: {
+      color: '#fff',
+      fontSize: 10,
+      fontFamily: 'IBMPlexSans_600SemiBold',
     },
   });
 
@@ -253,17 +349,33 @@ const CreateStudent = ({ route, navigation }) => {
       style={styles.container} 
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <PageHeader 
-        title="Add Student"
-        onBack={() => navigation.goBack()}
-      />
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity 
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+        >
+          <MaterialCommunityIcons name="arrow-left" size={24} color={theme.primary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Add Student</Text>
+        <TouchableOpacity 
+          style={styles.keyboardButton}
+          onPress={Keyboard.dismiss}
+          activeOpacity={0.7}
+        >
+          <MaterialCommunityIcons name="keyboard-off" size={22} color={theme.muted} />
+        </TouchableOpacity>
+      </View>
 
-      <ScrollView 
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+        <ScrollView 
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+        >
         <LogoHeader 
           title="MKZ Islamic Academy"
           subtitle="Creating Tomorrow's Islamic Leaders"
@@ -437,12 +549,25 @@ const CreateStudent = ({ route, navigation }) => {
             )}
           </FormSection>
         </View>
-      </ScrollView>
+        </ScrollView>
+      </TouchableWithoutFeedback>
 
       {/* Submit Button */}
-      <View style={styles.buttonContainer}>
+      <Animated.View style={[
+        styles.buttonContainer,
+        {
+          transform: [{ scale: buttonScale }],
+          opacity: buttonOpacity,
+        }
+      ]}>
+        {isFormComplete && !loading && !success && (
+          <View style={styles.formCompleteIndicator}>
+            <MaterialCommunityIcons name="check" size={12} color="#fff" />
+            <Text style={styles.formCompleteText}>Ready</Text>
+          </View>
+        )}
         <SubmitButton
-          title="Create Student"
+          title={isButtonCompact.current ? "Create" : "Create Student"}
           onPress={handleSubmit}
           loading={loading}
           success={success}
@@ -450,7 +575,7 @@ const CreateStudent = ({ route, navigation }) => {
           size="large"
           gradient
         />
-      </View>
+      </Animated.View>
     </KeyboardAvoidingView>
   );
 };

@@ -9,13 +9,14 @@ import FormInput from '../components/FormInput';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 import { UserContext } from '../context/UserContext';
-import { getTeacherClasses, getStudentById, getAllTeachers, getAllStudents, getAllClasses, createTeacherAccount, updateTeacherAccount, deleteTeacherAccount, createClassRecord, updateClassRecord, deleteClassRecord, createStudentRecord, updateStudentRecord, deleteStudentRecord, getAllAnnouncements, createAnnouncement, deleteAnnouncement, createPayment, getPaymentsByPeriod, getFamilyPaidMarks, setFamilyPaidMark, getPaymentsByFamily, getSchoolBehaviorStats, adminResetAllBehavior, getBehaviorStatus } from '../firebase';
+import { getTeacherClasses, getStudentById, getAllTeachers, getAllStudents, getAllClasses, createTeacherAccount, updateTeacherAccount, deleteTeacherAccount, createClassRecord, updateClassRecord, deleteClassRecord, createStudentRecord, updateStudentRecord, deleteStudentRecord, getAllAnnouncements, createAnnouncement, deleteAnnouncement, createPayment, getPaymentsByPeriod, getFamilyPaidMarks, setFamilyPaidMark, getPaymentsByFamily, getSchoolBehaviorStats, adminResetAllBehavior, adminSetAllStudentsActive, cleanupStudentStudyTypes, getBehaviorStatus } from '../firebase';
 import BehaviorScoreBadge from '../components/BehaviorScoreBadge';
 import AdminPopupScreen from '../components/AdminPopupScreen';
 import AdminListScreen from '../components/AdminListScreen';
 import AdminModal from '../components/AdminModal';
 import LoadingOverlay from '../components/LoadingOverlay';
 import DashboardStatCard from '../components/DashboardStatCard';
+import TeacherCredentialsModal from '../components/TeacherCredentialsModal';
 import { useFocusEffect } from '@react-navigation/native';
 
 const AdminDashboard = ({navigation}) => {
@@ -107,6 +108,14 @@ const AdminDashboard = ({navigation}) => {
   });
   const [behaviorModalVisible, setBehaviorModalVisible] = useState(false);
   const [behaviorResetLoading, setBehaviorResetLoading] = useState(false);
+  
+  // Teacher credentials modal state (shown after creating a teacher)
+  const [credentialsModalVisible, setCredentialsModalVisible] = useState(false);
+  const [newTeacherCredentials, setNewTeacherCredentials] = useState({
+    email: '',
+    password: '',
+    name: ''
+  });
   
   // Payments / Financial modals
   const [familiesReportVisible, setFamiliesReportVisible] = useState(false);
@@ -476,16 +485,17 @@ const AdminDashboard = ({navigation}) => {
       // Generate performance warnings
       const warnings = [];
       
-      // Check classes at capacity
+      // Check classes exceeding expected students (informational only, not a limit)
       const fullClasses = currentClasses.filter(cls => 
-        cls.students && cls.capacity && cls.students.length >= cls.capacity
+        cls.students && (cls.expectedStudents || cls.capacity) && 
+        cls.students.length >= (cls.expectedStudents || cls.capacity)
       );
       if (fullClasses.length > 0) {
         warnings.push({
           id: 'capacity',
-          type: 'warning',
-          icon: 'alert',
-          message: `${fullClasses.length} class${fullClasses.length > 1 ? 'es' : ''} at full capacity`,
+          type: 'info',  // Changed from 'warning' to 'info' - it's just informational
+          icon: 'information',
+          message: `${fullClasses.length} class${fullClasses.length > 1 ? 'es have' : ' has'} reached expected enrollment`,
           action: 'View Classes'
         });
       }
@@ -565,6 +575,36 @@ const AdminDashboard = ({navigation}) => {
     );
   };
 
+  // Handle setting all students to active status
+  const handleSetAllStudentsActive = async () => {
+    Alert.alert(
+      'Set All Students Active',
+      'This will set all students to active status. Continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Set Active',
+          onPress: async () => {
+            setLoading(true);
+            try {
+              const result = await adminSetAllStudentsActive();
+              Alert.alert(
+                'Complete',
+                result.message
+              );
+              // Refresh student data
+              await loadSystemData();
+            } catch (error) {
+              Alert.alert('Error', 'Failed to update student statuses. Please try again.');
+            } finally {
+              setLoading(false);
+            }
+          }
+        }
+      ]
+    );
+  };
+
   // Load system data with proper error handling and user feedback
   const loadSystemData = useCallback(async (showSuccessMessage = false) => {
     if (!user || user.type !== 'admin') {
@@ -622,6 +662,22 @@ const AdminDashboard = ({navigation}) => {
   useEffect(() => {
     loadSystemData();
   }, []); // Empty dependency array - only runs once
+
+  // Automatically ensure all students are active and cleanup data on mount (runs silently)
+  useEffect(() => {
+    const runBackgroundTasks = async () => {
+      try {
+        // Ensure all students are active
+        await adminSetAllStudentsActive();
+        // Cleanup any studyType values stored as objects
+        await cleanupStudentStudyTypes();
+      } catch (error) {
+        // Silently fail - these are background operations
+        console.log('Background tasks:', error.message);
+      }
+    };
+    runBackgroundTasks();
+  }, []); // Run once on mount
 
   // Refresh data when screen comes into focus
   useFocusEffect(
@@ -721,6 +777,8 @@ const AdminDashboard = ({navigation}) => {
 
     try {
       let result;
+      let isTeacherCreation = false;
+      
       if (popupConfig.mode === 'create') {
         // Handle creation based on type
         switch (popupConfig.type) {
@@ -734,6 +792,7 @@ const AdminDashboard = ({navigation}) => {
               updatedAt: new Date().toISOString()
             };
             result = await createTeacherAccount(teacherData);
+            isTeacherCreation = true;
             break;
           case 'class':
             result = await createClassRecord(formData);
@@ -764,7 +823,18 @@ const AdminDashboard = ({navigation}) => {
       
       // Refresh data optimistically
       await loadSystemData();
+      
+      // Show credentials modal for new teacher instead of just alert
+      if (isTeacherCreation && result && result.tempPassword) {
+        setNewTeacherCredentials({
+          email: formData.email,
+          password: result.tempPassword,
+          name: formData.name
+        });
+        setCredentialsModalVisible(true);
+      } else {
       Alert.alert('Success', `${popupConfig.title} ${popupConfig.mode === 'create' ? 'created' : 'updated'} successfully!`);
+      }
     } catch (error) {
       
       // Provide specific error messages
@@ -896,7 +966,17 @@ const AdminDashboard = ({navigation}) => {
 
   const handleListView = (item) => {
     setListVisible(false);
-    // Convert plural to singular
+    
+    // For students, navigate to the full StudentDetail screen
+    if (listConfig.type === 'students') {
+      navigation.navigate('StudentDetail', {
+        student: item,
+        classId: item.classId
+      });
+      return;
+    }
+    
+    // For teachers and classes, continue using the popup
     const popupType = listConfig.type === 'classes' ? 'class' : listConfig.type.slice(0, -1);
     openPopup(popupType, 'view', item);
   };
@@ -930,19 +1010,22 @@ const AdminDashboard = ({navigation}) => {
     const classesWithTeachers = classes.filter(cls => cls.teacherId).length;
     const classesWithoutTeachers = classes.length - classesWithTeachers;
     
-    // Calculate capacity utilization
-    let totalCapacity = 0;
+    // Calculate enrollment vs expected (not a hard limit)
+    let totalExpected = 0;
     let totalEnrolled = 0;
     classes.forEach(cls => {
-      if (cls.capacity) {
-        totalCapacity += parseInt(cls.capacity) || 0;
+      // Use expectedStudents, fallback to capacity for backward compatibility
+      const expected = parseInt(cls.expectedStudents || cls.capacity) || 0;
+      if (expected > 0) {
+        totalExpected += expected;
       }
       if (cls.students) {
         totalEnrolled += cls.students.length;
       }
     });
     
-    const capacityUtilization = totalCapacity > 0 ? Math.round((totalEnrolled / totalCapacity) * 100) : 0;
+    // This shows how enrollment compares to expected, can exceed 100%
+    const capacityUtilization = totalExpected > 0 ? Math.round((totalEnrolled / totalExpected) * 100) : 0;
     
     return {
       total: classes.length,
@@ -950,7 +1033,8 @@ const AdminDashboard = ({navigation}) => {
       inactive: inactiveClasses,
       withTeachers: classesWithTeachers,
       withoutTeachers: classesWithoutTeachers,
-      totalCapacity,
+      totalCapacity: totalExpected, // Renamed but kept for backward compatibility
+      totalExpected,
       totalEnrolled,
       capacityUtilization,
       averageClassSize: classes.length > 0 ? Math.round(totalEnrolled / classes.length) : 0
@@ -1018,10 +1102,17 @@ const AdminDashboard = ({navigation}) => {
       else if (age >= 17) ageGroups['17+']++;
     });
     
-    // Calculate study types
+    // Calculate study types (handle both string and object values)
     const studyTypes = {};
     students.forEach(student => {
-      const type = student.studyType || 'unknown';
+      // Extract string value if studyType is an object (e.g., {label: 'Arabic', value: 'Arabic'})
+      let type = typeof student.studyType === 'object' 
+        ? (student.studyType?.value || 'unknown')
+        : (student.studyType || 'unknown');
+      // Normalize casing for display
+      if (type && type !== 'unknown') {
+        type = type.charAt(0).toUpperCase() + type.slice(1).toLowerCase();
+      }
       studyTypes[type] = (studyTypes[type] || 0) + 1;
     });
     
@@ -1174,6 +1265,7 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
   const handleWarningAction = (warning) => {
     switch (warning.id) {
       case 'capacity':
+        // Just informational - classes can exceed expected enrollment
         openListScreen('classes', 'Classes', classes);
         break;
       case 'workload':
@@ -2076,33 +2168,34 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
       paddingHorizontal: 40,
     },
     announcementItem: {
-      borderRadius: 12,
-      padding: 16,
-      marginBottom: 12,
-      borderLeftWidth: 4,
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 8,
+      borderLeftWidth: 3,
     },
     announcementItemHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      marginBottom: 12,
+      alignItems: 'center',
+      marginBottom: 6,
     },
     announcementItemTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
       flex: 1,
     },
     announcementItemTitle: {
-      fontSize: 16,
+      fontSize: 14,
       fontFamily: 'IBMPlexSans_600SemiBold',
       flex: 1,
     },
     announcementItemMessage: {
-      fontSize: 14,
+      fontSize: 13,
       fontFamily: 'IBMPlexSans_400Regular',
-      lineHeight: 20,
-      marginBottom: 12,
+      lineHeight: 18,
+      marginBottom: 8,
+      opacity: 0.85,
     },
     announcementItemFooter: {
       flexDirection: 'row',
@@ -2112,34 +2205,35 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
     audienceBadge: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: 12,
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 10,
     },
     audienceBadgeText: {
-      fontSize: 12,
-      fontFamily: 'IBMPlexSans_600SemiBold',
+      fontSize: 11,
+      fontFamily: 'IBMPlexSans_500Medium',
     },
     announcementItemDate: {
-      fontSize: 12,
+      fontSize: 11,
       fontFamily: 'IBMPlexSans_400Regular',
     },
     announcementModalFooter: {
-      padding: 20,
+      padding: 16,
       borderTopWidth: 1,
     },
     createAnnouncementButton: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
-      paddingVertical: 14,
-      borderRadius: 12,
+      gap: 6,
+      paddingVertical: 10,
+      paddingHorizontal: 16,
+      borderRadius: 20,
     },
     createAnnouncementButtonText: {
       color: '#fff',
-      fontSize: 16,
+      fontSize: 14,
       fontFamily: 'IBMPlexSans_600SemiBold',
     },
     announcementFormSection: {
@@ -2551,8 +2645,18 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
           onSave={handlePopupSave}
           onDelete={handlePopupDelete}
           classes={classes}
+          teachers={teachers}
         />
       )}
+
+      {/* Teacher Credentials Modal - Shown after creating a teacher */}
+      <TeacherCredentialsModal
+        visible={credentialsModalVisible}
+        onClose={() => setCredentialsModalVisible(false)}
+        email={newTeacherCredentials.email}
+        password={newTeacherCredentials.password}
+        teacherName={newTeacherCredentials.name}
+      />
 
       {/* List Screen - Only render when visible */}
       {listVisible && (
@@ -2611,7 +2715,7 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                       <View style={[styles.overviewStatCard, { backgroundColor: theme.background }]}>
                         <MaterialCommunityIcons name="chart-line" size={24} color="#FF9800" />
                         <Text style={[styles.overviewStatValue, { color: theme.primary }]}>{overviewConfig.stats.capacityUtilization}%</Text>
-                        <Text style={[styles.overviewStatLabel, { color: theme.muted }]}>Capacity Used</Text>
+                        <Text style={[styles.overviewStatLabel, { color: theme.muted }]}>Enrollment Rate</Text>
                       </View>
                       
                       <View style={[styles.overviewStatCard, { backgroundColor: theme.background }]}>
@@ -2624,7 +2728,7 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                   <View style={styles.overviewSection}>
                     <Text style={[styles.overviewSectionTitle, { color: theme.primary }]}>Class Distribution</Text>
                     <View style={styles.overviewDetailRow}>
-                      <Text style={[styles.overviewDetailLabel, { color: theme.muted }]}>Total Capacity</Text>
+                      <Text style={[styles.overviewDetailLabel, { color: theme.muted }]}>Total Expected</Text>
                       <Text style={[styles.overviewDetailValue, { color: theme.primary }]}>{overviewConfig.stats.totalCapacity} students</Text>
                     </View>
                     <View style={styles.overviewDetailRow}>
@@ -3113,13 +3217,13 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
               <ScrollView 
                 style={[styles.overviewModalBody, { maxHeight: 500 }]} 
                 showsVerticalScrollIndicator={true} 
-                contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 20, flexGrow: 1 }}
+                contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 16, flexGrow: 1 }}
                 keyboardShouldPersistTaps="handled"
                 scrollEventThrottle={16}
                 removeClippedSubviews={false}
                 directionalLockEnabled={true}
               >
-                <View style={{ gap: 12 }}>
+                <View style={{ gap: 8 }}>
                   {announcements.length === 0 ? (
                     <View style={[styles.emptyAnnouncementsContainer, { marginVertical: 20 }]}>
                       <MaterialCommunityIcons name="bullhorn-outline" size={48} color={theme.muted} />
@@ -3146,12 +3250,12 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                             <MaterialCommunityIcons 
                               name={announcement.priority === 'urgent' ? 'alert-circle' : 
                                     announcement.priority === 'high' ? 'alert' : 'information'} 
-                              size={20} 
+                              size={16} 
                               color={announcement.priority === 'urgent' ? theme.error : 
                                      announcement.priority === 'high' ? '#FFA500' : 
                                      theme.secondaryGreen} 
                             />
-                            <Text style={[styles.announcementItemTitle, { color: theme.primary }]}>
+                            <Text style={[styles.announcementItemTitle, { color: theme.primary }]} numberOfLines={1}>
                               {announcement.title}
                             </Text>
                           </View>
@@ -3179,26 +3283,28 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                               );
                             }}
                             activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            style={{ padding: 4 }}
                           >
-                            <MaterialCommunityIcons name="delete" size={20} color={theme.error} />
+                            <MaterialCommunityIcons name="delete-outline" size={18} color={theme.error + '90'} />
                           </TouchableOpacity>
                         </View>
                         
-                        <Text style={[styles.announcementItemMessage, { color: theme.primary }]}>
+                        <Text style={[styles.announcementItemMessage, { color: theme.primary }]} numberOfLines={2}>
                           {announcement.message}
                         </Text>
                         
                         <View style={styles.announcementItemFooter}>
                           <View style={[styles.audienceBadge, { 
-                            backgroundColor: announcement.audience === 'teachers' ? theme.secondaryGreen + '20' : 
-                                           announcement.audience === 'parents' ? theme.primary + '20' : 
-                                           '#9C27B0' + '20'
+                            backgroundColor: announcement.audience === 'teachers' ? theme.secondaryGreen + '15' : 
+                                           announcement.audience === 'parents' ? theme.primary + '15' : 
+                                           '#9C27B0' + '15'
                           }]}>
                             <MaterialCommunityIcons 
                               name={announcement.audience === 'teachers' ? 'account-tie' : 
                                     announcement.audience === 'parents' ? 'account-supervisor' : 
                                     'account-group'} 
-                              size={14} 
+                              size={12} 
                               color={announcement.audience === 'teachers' ? theme.secondaryGreen : 
                                      announcement.audience === 'parents' ? theme.primary : 
                                      '#9C27B0'} 
@@ -3212,7 +3318,7 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                             </Text>
                           </View>
                           <Text style={[styles.announcementItemDate, { color: theme.muted }]}>
-                            {new Date(announcement.createdAt).toLocaleDateString()}
+                            {new Date(announcement.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                           </Text>
                         </View>
                       </View>
@@ -3438,15 +3544,16 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
               </ScrollView>
             )}
             
-            <View style={[styles.overviewModalFooter, { backgroundColor: theme.card, borderTopColor: theme.border, justifyContent: 'center', alignItems: 'center' }]}>
+            <View style={[styles.announcementModalFooter, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
               {announcementMode === 'view' ? (
                 <TouchableOpacity
-                  style={[styles.createAnnouncementButton, { backgroundColor: theme.secondaryGreen, alignSelf: 'center' }]}
+                  style={[styles.createAnnouncementButton, { backgroundColor: theme.secondaryGreen }]}
                   onPress={() => setAnnouncementMode('create')}
-                  activeOpacity={0.7}
+                  activeOpacity={0.8}
+                  delayPressIn={0}
                 >
-                  <MaterialCommunityIcons name="plus" size={20} color="#fff" />
-                  <Text style={styles.createAnnouncementButtonText}>Create Announcement</Text>
+                  <MaterialCommunityIcons name="plus-circle-outline" size={18} color="#fff" />
+                  <Text style={styles.createAnnouncementButtonText}>New Announcement</Text>
                 </TouchableOpacity>
               ) : null}
             </View>

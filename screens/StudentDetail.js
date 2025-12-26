@@ -26,7 +26,7 @@ const StudentDetail = ({ route, navigation }) => {
   const { theme } = useTheme();
   const { t } = useLanguage();
   const { user } = useContext(UserContext);
-  const isTeacher = user?.type === 'teacher';
+  const canEdit = user?.type === 'teacher' || user?.type === 'admin';
   const [studentData, setStudentData] = useState(student);
   const [completedSurahsCount, setCompletedSurahsCount] = useState(0);
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
@@ -83,21 +83,60 @@ const StudentDetail = ({ route, navigation }) => {
     return stats;
   };
 
-  // Arabic Progress Linear Steps
+  // Arabic Progress Linear Steps - synced with Reading Milestones logic
   const getArabicProgressSteps = () => {
     const progress = studentData.arabicProgress || {};
+    const lessons = studentData.lessons || [];
+    const arabicLessons = lessons.filter(lesson => lesson.type === 'Arabic');
+    
+    // Helper to check if a step is complete based on lessons
+    const checkLessonComplete = (keywords) => {
+      return arabicLessons.some(lesson => 
+        keywords.some(keyword => 
+          lesson.content.toLowerCase().includes(keyword.toLowerCase()) && 
+          lesson.content.includes('complete')
+        )
+      );
+    };
+    
+    // Helper to check if a step is in progress based on lessons
+    const checkLessonInProgress = (keywords) => {
+      return arabicLessons.some(lesson => 
+        keywords.some(keyword => 
+          lesson.content.toLowerCase().includes(keyword.toLowerCase()) && 
+          !lesson.content.includes('complete')
+        )
+      );
+    };
+    
     const steps = [
-      { key: 'letters', label: t('letters') },
-      { key: 'harakat', label: t('harakat') },
-      { key: 'joiningLetters', label: t('joining') },
-      { key: 'words', label: t('words') },
-      { key: 'sentences', label: t('sentences') }
+      { key: 'letters', label: t('letters'), keywords: ['letters'] },
+      { key: 'harakat', label: t('harakat'), keywords: ['harakat'] },
+      { key: 'joiningLetters', label: t('joining'), keywords: ['joining letters', 'joined letters', 'joining'] },
+      { key: 'words', label: t('words'), keywords: ['words', 'simple words'] },
+      { key: 'sentences', label: t('sentences'), keywords: ['sentence', 'sentences'] }
     ];
 
-    return steps.map(step => ({
-      ...step,
-      status: progress[step.key] || 'notStarted'
-    }));
+    return steps.map(step => {
+      // Check if complete via arabicProgress object OR lessons
+      const isComplete = progress[step.key] === 'complete' || checkLessonComplete(step.keywords);
+      // Check if in progress via arabicProgress object OR lessons
+      const isInProgress = progress[step.key] === 'inProgress' || 
+        (!isComplete && checkLessonInProgress(step.keywords));
+      
+      let status = 'notStarted';
+      if (isComplete) {
+        status = 'complete';
+      } else if (isInProgress) {
+        status = 'inProgress';
+      }
+      
+      return {
+        key: step.key,
+        label: step.label,
+        status
+      };
+    });
   };
 
   // Arabic Reading Milestones
@@ -1020,7 +1059,7 @@ const StudentDetail = ({ route, navigation }) => {
       </View>
 
       {/* Only show delete button for teachers */}
-      {isTeacher && (
+      {canEdit && (
         <TouchableOpacity 
           style={styles.deleteButton}
           onPress={handleDeletePress}
@@ -1034,7 +1073,7 @@ const StudentDetail = ({ route, navigation }) => {
       )}
 
       {/* Delete Confirmation Modal - only for teachers */}
-      {isTeacher && (
+      {canEdit && (
         <Modal
           visible={deleteModalVisible}
           transparent
@@ -1159,7 +1198,7 @@ const StudentDetail = ({ route, navigation }) => {
                 color={theme.primary} 
               />
               <Text style={styles.cardTitle}>{t('progress')}</Text>
-              {isTeacher && (
+              {canEdit && (
                 <TouchableOpacity
                   style={styles.headerActionButton}
                   onPress={() => navigation.navigate('AddLesson', { student: studentData })}
@@ -1443,7 +1482,7 @@ const StudentDetail = ({ route, navigation }) => {
           </View>
 
           {/* Attendance Buttons - Only show for teachers */}
-          {isTeacher && (
+          {canEdit && (
             <View style={styles.attendanceButtonsContainer}>
               <TouchableOpacity 
                 style={[styles.attendanceButton, styles.presentButton]} 

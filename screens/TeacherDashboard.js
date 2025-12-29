@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Modal, Alert, Image, Animated } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Modal, Alert, Image, Animated, Keyboard, TouchableWithoutFeedback } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -53,6 +53,7 @@ const TeacherDashboard = ({navigation}) => {
     try {
       await AsyncStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
     } catch (error) {
+      console.warn('Failed to save notes:', error.message);
     }
   };
 
@@ -68,7 +69,7 @@ const TeacherDashboard = ({navigation}) => {
         setReminders([]);
       }
     } catch (error) {
-      // Start with empty notes on error
+      console.warn('Failed to load notes:', error.message);
       setReminders([]);
     }
   };
@@ -80,7 +81,7 @@ const TeacherDashboard = ({navigation}) => {
         const teacherClasses = await getTeacherClasses(user.email);
         setClasses(teacherClasses);
       } catch (error) {
-        // Error fetching teacher classes
+        console.warn('Failed to load classes:', error.message);
       } finally {
         setLoading(false);
       }
@@ -96,6 +97,7 @@ const TeacherDashboard = ({navigation}) => {
       const teacherAnnouncements = await getAllAnnouncements('teachers');
       setAnnouncements(teacherAnnouncements);
     } catch (error) {
+      console.warn('Failed to load announcements:', error.message);
     }
   }, []);
 
@@ -127,10 +129,10 @@ const TeacherDashboard = ({navigation}) => {
               classId: classItem.id
             }));
         } catch (e) {
-          // Skip classes with errors
+          console.warn(`Failed to load behavior for class ${classItem.name}:`, e.message);
         }
       }
-      
+
       setBehaviorStats({
         totalStudents,
         suspendedCount,
@@ -139,6 +141,7 @@ const TeacherDashboard = ({navigation}) => {
         studentsAtRisk: studentsAtRisk.sort((a, b) => a.score - b.score).slice(0, 5)
       });
     } catch (error) {
+      console.warn('Failed to load behavior stats:', error.message);
     }
   }, [classes]);
 
@@ -153,6 +156,13 @@ const TeacherDashboard = ({navigation}) => {
       loadBehaviorStats();
     }
   }, [classes, loadBehaviorStats]);
+
+  // Cleanup pulse animation on unmount
+  useEffect(() => {
+    return () => {
+      pulseAnim.stopAnimation();
+    };
+  }, [pulseAnim]);
 
   // Refresh classes and announcements when screen comes into focus
   useFocusEffect(
@@ -416,8 +426,8 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
   };
 
   // Pulse animation for loading icon
-  // Microinteraction helper
-  const animatePress = (animationRef, callback) => {
+  // Microinteraction helper - memoized to prevent recreation each render
+  const animatePress = useCallback((animationRef, callback) => {
     Animated.sequence([
       Animated.timing(animationRef, {
         toValue: 0.95,
@@ -430,11 +440,11 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
         useNativeDriver: true,
       })
     ]).start();
-    
+
     if (callback) {
       setTimeout(callback, 150);
     }
-  };
+  }, []);
 
   const startPulseAnimation = () => {
     Animated.loop(
@@ -1326,7 +1336,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
             </View>
           ) : (
             reminders.map((reminder, index) => (
-              <View key={index} style={styles.noteItem}>
+              <View key={`note-${index}-${reminder.substring(0, 20)}`} style={styles.noteItem}>
                 <Text style={styles.noteText}>{reminder}</Text>
                 <View style={styles.noteActions}>
                   <TouchableOpacity 
@@ -1401,44 +1411,48 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
         animationType="fade"
         onRequestClose={() => setReminderModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>
-              {editingReminderIndex >= 0 ? 'Edit Note' : 'Add New Note'}
-            </Text>
-            
-            <FormInput
-              label="Note"
-              value={newReminder}
-              onChangeText={setNewReminder}
-              hint="Add a note or reminder for your teaching"
-              leftIcon="pencil"
-              multiline
-              autoFocus
-            />
-            
-            <View style={styles.modalButtonRow}>
-              <SubmitButton
-                title="Cancel"
-                onPress={() => {
-                  setReminderModalVisible(false);
-                  setNewReminder('');
-                  setEditingReminderIndex(-1);
-                }}
-                variant="outline"
-                size="medium"
-                style={{ flex: 1, marginRight: 8 }}
-              />
-              <SubmitButton
-                title={editingReminderIndex >= 0 ? 'Update' : 'Add'}
-                onPress={handleAddReminder}
-                icon="content-save"
-                size="medium" 
-                style={{ flex: 1, marginLeft: 8 }}
-              />
-            </View>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.modalContent}>
+                <Text style={styles.modalTitle}>
+                  {editingReminderIndex >= 0 ? 'Edit Note' : 'Add New Note'}
+                </Text>
+
+                <FormInput
+                  label="Note"
+                  value={newReminder}
+                  onChangeText={setNewReminder}
+                  hint="Add a note or reminder for your teaching"
+                  leftIcon="pencil"
+                  multiline
+                  autoFocus
+                />
+
+                <View style={styles.modalButtonRow}>
+                  <SubmitButton
+                    title="Cancel"
+                    onPress={() => {
+                      setReminderModalVisible(false);
+                      setNewReminder('');
+                      setEditingReminderIndex(-1);
+                    }}
+                    variant="outline"
+                    size="medium"
+                    style={{ flex: 1, marginRight: 8 }}
+                  />
+                  <SubmitButton
+                    title={editingReminderIndex >= 0 ? 'Update' : 'Add'}
+                    onPress={handleAddReminder}
+                    icon="content-save"
+                    size="medium"
+                    style={{ flex: 1, marginLeft: 8 }}
+                  />
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
           </View>
-        </View>
+        </TouchableWithoutFeedback>
       </Modal>
 
       {/* AI Insights Modal */}

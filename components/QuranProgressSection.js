@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
@@ -19,14 +19,20 @@ const QuranProgressSection = ({ lessons, showCompleted = false, onCompletedCount
     return includeCompleted ? progress : progress.filter(surah => !surah.isCompleted);
   }, [lessons, includeCompleted]);
 
+  // Store callback in ref to avoid infinite loops from unstable parent callbacks
+  const onCompletedCountRef = useRef(onCompletedCount);
+  useEffect(() => {
+    onCompletedCountRef.current = onCompletedCount;
+  }, [onCompletedCount]);
+
   // Move the completed count callback to useEffect
   useEffect(() => {
-    if (onCompletedCount) {
+    if (onCompletedCountRef.current) {
       const progress = processQuranProgress(lessons, [], true);
       const completedCount = progress.filter(surah => surah.isCompleted).length;
-      onCompletedCount(completedCount);
+      onCompletedCountRef.current(completedCount);
     }
-  }, [lessons, onCompletedCount]);
+  }, [lessons]);
 
   const styles = StyleSheet.create({
     container: {

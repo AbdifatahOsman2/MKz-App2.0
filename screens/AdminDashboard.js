@@ -614,17 +614,25 @@ const AdminDashboard = ({navigation}) => {
     setLoading(true);
     try {
       // Load all classes, teachers, students, and announcements for admin overview
-      const [allTeachers, allClasses, allStudents, allAnnouncements] = await Promise.all([
+      const results = await Promise.allSettled([
         getAllTeachers(),
         getAllClasses(),
         getAllStudents(),
         getAllAnnouncements()
       ]);
-      
-      const teachersData = allTeachers || [];
-      const classesData = allClasses || [];
-      const studentsData = allStudents || [];
-      const announcementsData = allAnnouncements || [];
+
+      const teachersData = results[0].status === 'fulfilled' ? (results[0].value || []) : [];
+      const classesData = results[1].status === 'fulfilled' ? (results[1].value || []) : [];
+      const studentsData = results[2].status === 'fulfilled' ? (results[2].value || []) : [];
+      const announcementsData = results[3].status === 'fulfilled' ? (results[3].value || []) : [];
+
+      // Log any failed requests
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          const names = ['teachers', 'classes', 'students', 'announcements'];
+          console.warn(`Failed to load ${names[index]}:`, result.reason?.message);
+        }
+      });
       
       setTeachers(teachersData);
       setClasses(classesData);
@@ -639,8 +647,9 @@ const AdminDashboard = ({navigation}) => {
         const stats = await getSchoolBehaviorStats();
         setBehaviorStats(stats);
       } catch (e) {
+        console.warn('Failed to load behavior stats:', e.message);
       }
-      
+
       if (showSuccessMessage) {
         Alert.alert('Success', 'System data refreshed successfully!');
       }
@@ -3177,7 +3186,9 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                   onPress={async () => {
                     try {
                       await Share.share({ message: systemInsights || 'System insights' });
-                    } catch (e) {}
+                    } catch (e) {
+                      console.warn('Failed to share insights:', e.message);
+                    }
                   }}
                   activeOpacity={0.8}
                 >
@@ -3196,9 +3207,11 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
         animationType="slide"
         onRequestClose={() => setAnnouncementModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', alignItems: 'center' }}>
-              <View style={[styles.overviewModalContent, { backgroundColor: theme.card, marginTop: 0, width: '90%', maxHeight: '85%' }]}> 
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={styles.modalOverlay}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', alignItems: 'center' }}>
+              <TouchableWithoutFeedback>
+                <View style={[styles.overviewModalContent, { backgroundColor: theme.card, marginTop: 0, width: '90%', maxHeight: '85%' }]}> 
             <View style={[styles.overviewModalHeader, { borderBottomColor: theme.border }]}>
               <Text style={[styles.overviewModalTitle, { color: theme.primary,  }]}>
                 {announcementMode === 'view' ? 'Announcements' : 'Create Announcement'}
@@ -3557,9 +3570,11 @@ ${stats.totalTeachers === 0 ? '• Create teacher accounts\n' : ''}${stats.total
                 </TouchableOpacity>
               ) : null}
             </View>
-              </View>
-          </KeyboardAvoidingView>
-        </View>
+                </View>
+              </TouchableWithoutFeedback>
+            </KeyboardAvoidingView>
+          </View>
+        </TouchableWithoutFeedback>
       </Modal>
 
       {/* Behavior Management Modal */}

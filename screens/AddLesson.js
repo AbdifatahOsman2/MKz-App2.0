@@ -8,7 +8,8 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  Modal
+  Modal,
+  Keyboard
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -37,7 +38,7 @@ const HOMEWORK_TYPES = [
 ];
 
 const AddLesson = ({ route, navigation }) => {
-  const { student } = route.params;
+  const { student = {} } = route?.params || {};
   const { theme } = useTheme();
   // Initialize studyType based on the most recent lesson
   const getInitialStudyType = () => {
@@ -563,11 +564,13 @@ const AddLesson = ({ route, navigation }) => {
         <Text style={styles.title}>Add Lesson - {student.name}</Text>
       </View>
 
-      <ScrollView 
+      <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScrollBeginDrag={Keyboard.dismiss}
       >
         <View style={styles.form}>
           {/* Lesson Type Section */}

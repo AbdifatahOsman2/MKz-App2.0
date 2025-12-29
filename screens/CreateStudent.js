@@ -12,7 +12,7 @@ import SubmitButton from '../components/SubmitButton';
 import LogoHeader from '../components/LogoHeader';
 
 const CreateStudent = ({ route, navigation }) => {
-  const { classId, className } = route.params;
+  const { classId = null, className = '' } = route?.params || {};
   const { theme } = useTheme();
   // Ensure auth.currentUser exists before accessing email
   const teacherId = auth.currentUser ? auth.currentUser.email : null;

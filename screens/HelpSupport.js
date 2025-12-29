@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Linking, Alert } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Linking, Alert, Keyboard } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 
@@ -145,6 +145,9 @@ const HelpSupport = ({ navigation }) => {
           ]
         );
       }
+    }).catch(error => {
+      console.warn('Email linking failed:', error.message);
+      Alert.alert('Email', `Please contact us at: ${email}`);
     });
   };
 
@@ -285,7 +288,13 @@ const HelpSupport = ({ navigation }) => {
         <Text style={styles.headerTitle}>Help & Support</Text>
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScrollBeginDrag={Keyboard.dismiss}
+      >
         {/* Contact Support Section */}
         <Text style={styles.sectionTitle}>💬 Contact Support</Text>
         <View style={styles.contactSection}>

@@ -52,7 +52,7 @@ const getStatusBorderColor = (status, theme) => {
 };
 
 const AllLessons = ({ route, navigation }) => {
-  const { student } = route.params;
+  const { student = {} } = route?.params || {};
   const { user } = useContext(UserContext); // Access user from context
   const { theme } = useTheme();
   const { t } = useLanguage();
@@ -105,17 +105,25 @@ const AllLessons = ({ route, navigation }) => {
 
   // Trigger staggered animations when lessons change
   useEffect(() => {
+    const animations = [];
     Object.entries(lessonsByMonth).forEach(([month, lessons]) => {
       lessons.forEach((lesson, index) => {
         const animatedValue = getAnimationValue(month, index);
-        Animated.timing(animatedValue, {
+        const animation = Animated.timing(animatedValue, {
           toValue: 1,
           duration: 300,
           delay: index * 50, // Stagger by 50ms
           useNativeDriver: true,
-        }).start();
+        });
+        animation.start();
+        animations.push(animation);
       });
     });
+
+    // Cleanup: stop all animations when component unmounts or lessonsByMonth changes
+    return () => {
+      animations.forEach(animation => animation.stop());
+    };
   }, [lessonsByMonth]);
 
   const handleDeleteLesson = async (lessonToDelete) => {
@@ -467,8 +475,8 @@ const AllLessons = ({ route, navigation }) => {
               const animatedValue = getAnimationValue(month, index);
               
               return (
-                <Animated.View 
-                  key={index} 
+                <Animated.View
+                  key={lesson.id || `${month}-${lesson.type}-${index}`}
                   style={[
                     styles.lessonCard,
                     lesson.homework && lesson.status && {
@@ -556,7 +564,7 @@ const AllLessons = ({ route, navigation }) => {
                         )}
                         
                         {/* Show status for non-teachers */}
-                        {!user?.type === 'teacher' && (
+                        {user?.type !== 'teacher' && (
                           <View style={[
                             styles.statusIndicator,
                             { backgroundColor: getStatusColor(lesson.status, theme) }

@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useContext, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Modal, Alert, Animated } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Modal, Alert, Animated, Keyboard, TouchableWithoutFeedback } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -22,7 +22,7 @@ import QuranProgressSection from '../components/QuranProgressSection';
 import { UserContext } from '../context/UserContext';
 
 const StudentDetail = ({ route, navigation }) => {
-  const { student, classId } = route.params;
+  const { student = {}, classId = null } = route?.params || {};
   const { theme } = useTheme();
   const { t } = useLanguage();
   const { user } = useContext(UserContext);
@@ -56,7 +56,7 @@ const StudentDetail = ({ route, navigation }) => {
             setStudentData(updatedStudent);
           }
         } catch (error) {
-          // Error loading student data
+          console.warn('Failed to load student data:', error.message);
         }
       };
       loadStudentData();
@@ -1079,8 +1079,10 @@ const StudentDetail = ({ route, navigation }) => {
           transparent
           animationType="fade"
         >
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View style={styles.modalOverlay}>
+              <TouchableWithoutFeedback>
+                <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>Delete Student</Text>
               <Text style={styles.modalText}>
                 Are you sure you want to delete <Text style={styles.studentHighlight}>{displayName}</Text>? This action cannot be undone and will remove all their:
@@ -1120,8 +1122,10 @@ const StudentDetail = ({ route, navigation }) => {
                   style={{ flex: 1, marginLeft: 8 }}
                 />
               </View>
+                </View>
+              </TouchableWithoutFeedback>
             </View>
-          </View>
+          </TouchableWithoutFeedback>
         </Modal>
       )}
 

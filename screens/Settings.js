@@ -1,5 +1,5 @@
 import React, { useContext, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, Modal, FlatList, Platform, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, Modal, FlatList, Platform, ScrollView, ActivityIndicator, Keyboard, TouchableWithoutFeedback } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -44,7 +44,7 @@ const Settings = ({ navigation }) => {
       const classList = await getTeacherClasses(user.email);
       setClasses(classList || []);
     } catch (error) {
-      // Error loading classes
+      console.warn('Failed to load classes:', error.message);
     }
   };
 
@@ -288,7 +288,7 @@ const Settings = ({ navigation }) => {
     setExportLoading(false);
   };
 
-  const getSettingsOptions = () => {
+  const settingsOptions = useMemo(() => {
     const baseOptions = [
       {
         id: '2',
@@ -346,7 +346,7 @@ const Settings = ({ navigation }) => {
     });
 
     return baseOptions;
-  };
+  }, [t, navigation, isTeacher, theme.error, handleLogout]);
 
   const styles = StyleSheet.create({
     container: {
@@ -615,7 +615,7 @@ const Settings = ({ navigation }) => {
           />
         </View>
 
-        {getSettingsOptions().map((option) => (
+        {settingsOptions.map((option) => (
           <TouchableOpacity 
             key={option.id} 
             style={[styles.optionItem, { borderBottomColor: theme.border }]}
@@ -887,8 +887,10 @@ const Settings = ({ navigation }) => {
 
       {/* Delete Account Modal */}
       <Modal visible={deleteAccountModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.deleteAccountModalContent}>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.deleteAccountModalContent}>
             <MaterialCommunityIcons 
               name="alert-octagon" 
               size={48} 
@@ -934,8 +936,10 @@ const Settings = ({ navigation }) => {
                 style={{ flex: 1, marginLeft: 8 }}
               />
             </View>
+              </View>
+            </TouchableWithoutFeedback>
           </View>
-        </View>
+        </TouchableWithoutFeedback>
       </Modal>
     </View>
   );

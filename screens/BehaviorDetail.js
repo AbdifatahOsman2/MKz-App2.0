@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useContext, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, ScrollView, Modal, TextInput, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, ScrollView, Modal, TextInput, Platform, Keyboard, TouchableWithoutFeedback } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useFocusEffect } from '@react-navigation/native';
@@ -20,7 +20,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 
 const BehaviorDetail = (props) => {
   const { route, navigation } = props;
-  const { student, classId } = route.params;
+  const { student = {}, classId = null } = route?.params || {};
   const { theme } = useTheme();
   const { user } = useContext(UserContext);
   const isTeacher = user?.type === 'teacher';
@@ -69,6 +69,7 @@ const BehaviorDetail = (props) => {
       setBehaviorSummary(summary);
       
     } catch (error) {
+      console.warn('Failed to load behavior data:', error.message);
     } finally {
       setRefreshing(false);
     }
@@ -838,8 +839,10 @@ const BehaviorDetail = (props) => {
 
       {/* Add Incident Modal */}
       <Modal visible={modalVisible} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Incident</Text>
               <TouchableOpacity 
@@ -1089,8 +1092,10 @@ const BehaviorDetail = (props) => {
                 </Text>
               </TouchableOpacity>
             </ScrollView>
+              </View>
+            </TouchableWithoutFeedback>
           </View>
-        </View>
+        </TouchableWithoutFeedback>
       </Modal>
 
       {/* Suspension Date Modal */}

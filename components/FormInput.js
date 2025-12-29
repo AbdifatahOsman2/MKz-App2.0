@@ -1,9 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react';
 import { 
   View, 
   Text, 
   TextInput, 
   TouchableOpacity, 
+  Pressable,
   StyleSheet, 
   Animated,
   Platform 
@@ -11,7 +12,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 
-const FormInput = ({
+const FormInput = forwardRef(({
   label,
   value,
   onChangeText,
@@ -35,11 +36,28 @@ const FormInput = ({
   inputStyle,
   testID,
   ...otherProps
-}) => {
+}, ref) => {
   const { theme } = useTheme();
   const [isFocused, setIsFocused] = useState(false);
   const [isValid, setIsValid] = useState(false);
   const [showPassword, setShowPassword] = useState(!secureTextEntry);
+  
+  // Internal ref for the TextInput
+  const inputRef = useRef(null);
+  
+  // Expose focus method to parent components
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    blur: () => inputRef.current?.blur(),
+    clear: () => inputRef.current?.clear(),
+  }));
+  
+  // Handle tap on input container to focus
+  const handleContainerPress = () => {
+    if (editable) {
+      inputRef.current?.focus();
+    }
+  };
   
   const animatedValue = useRef(new Animated.Value(value ? 1 : 0)).current;
   const shakeAnimation = useRef(new Animated.Value(0)).current;
@@ -59,26 +77,31 @@ const FormInput = ({
 
   // Animate label position
   useEffect(() => {
-    Animated.timing(animatedValue, {
+    const animation = Animated.timing(animatedValue, {
       toValue: (isFocused || value) ? 1 : 0,
       duration: 200,
       useNativeDriver: false,
-    }).start();
+    });
+    animation.start();
+    return () => animation.stop();
   }, [isFocused, value]);
 
   // Focus animation
   useEffect(() => {
-    Animated.timing(focusAnimation, {
+    const animation = Animated.timing(focusAnimation, {
       toValue: isFocused ? 1 : 0,
       duration: 200,
       useNativeDriver: false,
-    }).start();
+    });
+    animation.start();
+    return () => animation.stop();
   }, [isFocused]);
 
   // Error shake animation
   useEffect(() => {
+    let animation;
     if (error) {
-      Animated.sequence([
+      animation = Animated.sequence([
         Animated.timing(shakeAnimation, {
           toValue: 10,
           duration: 100,
@@ -94,18 +117,22 @@ const FormInput = ({
           duration: 100,
           useNativeDriver: true,
         })
-      ]).start();
+      ]);
+      animation.start();
     }
+    return () => animation?.stop();
   }, [error]);
 
   // Success animation
   useEffect(() => {
+    let animation;
     if (isValid && value && !error) {
-      Animated.spring(scaleAnimation, {
+      animation = Animated.spring(scaleAnimation, {
         toValue: 1.02,
         duration: 150,
         useNativeDriver: true,
-      }).start(() => {
+      });
+      animation.start(() => {
         Animated.spring(scaleAnimation, {
           toValue: 1,
           duration: 150,
@@ -113,6 +140,7 @@ const FormInput = ({
         }).start();
       });
     }
+    return () => animation?.stop();
   }, [isValid, value, error]);
 
   const handleFocus = () => {
@@ -155,15 +183,21 @@ const FormInput = ({
   const styles = StyleSheet.create({
     container: {
       marginBottom: 24,
+      width: '100%',
     },
     inputContainer: {
       position: 'relative',
+      width: '100%',
     },
     animatedContainer: {
+      width: '100%',
       transform: [
         { translateX: shakeAnimation },
         { scale: scaleAnimation }
       ],
+    },
+    inputPressable: {
+      width: '100%',
     },
     input: {
       backgroundColor: theme.card,
@@ -176,10 +210,12 @@ const FormInput = ({
       fontFamily: 'IBMPlexSans_400Regular',
       color: theme.primary,
       minHeight: multiline ? 80 : 52,
+      width: '100%',
       textAlignVertical: multiline ? 'top' : 'center',
       ...inputStyle,
     },
     animatedInput: {
+      width: '100%',
       borderWidth: 1.5,
       shadowOffset: { width: 0, height: 2 },
       shadowRadius: 8,
@@ -273,41 +309,48 @@ const FormInput = ({
             </View>
           )}
 
-          {/* Input Field */}
-          <Animated.View
-            style={[
-              styles.animatedInput,
-              {
-                borderColor: borderColor,
-                shadowColor: theme.primary,
-                shadowOpacity: shadowOpacity,
-              },
-            ]}
-            pointerEvents="box-none"
+          {/* Input Field - Wrapped in Pressable for full-width touch target */}
+          <Pressable 
+            onPress={handleContainerPress}
+            style={styles.inputPressable}
+            accessible={false}
           >
-            <TextInput
-              style={styles.input}
-              value={value}
-              onChangeText={handleTextChange}
-              onFocus={handleFocus}
-              onBlur={handleBlur}
-              placeholder=""
-              keyboardType={keyboardType}
-              autoCapitalize={autoCapitalize}
-              secureTextEntry={secureTextEntry && !showPassword}
-              multiline={multiline}
-              maxLength={maxLength}
-              returnKeyType={returnKeyType}
-              onSubmitEditing={onSubmitEditing}
-              editable={editable}
-              placeholderTextColor="transparent"
-              accessible={true}
-              accessibilityLabel={label}
-              accessibilityHint={hint || placeholder}
-              focusable={editable}
-              {...otherProps}
-            />
-          </Animated.View>
+            <Animated.View
+              style={[
+                styles.animatedInput,
+                {
+                  borderColor: borderColor,
+                  shadowColor: theme.primary,
+                  shadowOpacity: shadowOpacity,
+                },
+              ]}
+              pointerEvents="box-none"
+            >
+              <TextInput
+                ref={inputRef}
+                style={styles.input}
+                value={value}
+                onChangeText={handleTextChange}
+                onFocus={handleFocus}
+                onBlur={handleBlur}
+                placeholder=""
+                keyboardType={keyboardType}
+                autoCapitalize={autoCapitalize}
+                secureTextEntry={secureTextEntry && !showPassword}
+                multiline={multiline}
+                maxLength={maxLength}
+                returnKeyType={returnKeyType}
+                onSubmitEditing={onSubmitEditing}
+                editable={editable}
+                placeholderTextColor="transparent"
+                accessible={true}
+                accessibilityLabel={label}
+                accessibilityHint={hint || placeholder}
+                focusable={editable}
+                {...otherProps}
+              />
+            </Animated.View>
+          </Pressable>
 
           {/* Right Icons */}
           <View style={styles.rightIconContainer}>
@@ -368,6 +411,6 @@ const FormInput = ({
       </Animated.View>
     </View>
   );
-};
+});
 
 export default FormInput;

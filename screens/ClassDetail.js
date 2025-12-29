@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useContext, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Alert, Animated } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Alert, Animated, Keyboard } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -10,7 +10,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import FormInput from '../components/FormInput';
 
 const ClassDetail = ({ route, navigation }) => {
-  const { className, classId, students: studentIds = [] } = route.params;
+  const { className = '', classId = null, students: studentIds = [] } = route?.params || {};
   const { theme } = useTheme();
   const { t } = useLanguage();
   const { user } = useContext(UserContext);
@@ -26,18 +26,26 @@ const ClassDetail = ({ route, navigation }) => {
 
   const fetchStudents = useCallback(async () => {
     setLoading(true);
-      try {
-        const studentPromises = studentIds.map(id => getDoc(doc(db, 'students', id)));
-        const studentDocs = await Promise.all(studentPromises);
-        const fullStudents = studentDocs
-          .filter(doc => doc.exists())
-          .map(doc => ({ id: doc.id, ...doc.data() }));
-        setStudents(fullStudents);
-      } catch (error) {
-      // Error fetching students
-      } finally {
-        setLoading(false);
-      }
+    try {
+      const studentPromises = studentIds.map(id => getDoc(doc(db, 'students', id)));
+      const results = await Promise.allSettled(studentPromises);
+      const fullStudents = results
+        .filter(result => result.status === 'fulfilled' && result.value.exists())
+        .map(result => ({ id: result.value.id, ...result.value.data() }));
+
+      // Log any failed fetches
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          console.warn(`Failed to fetch student ${studentIds[index]}:`, result.reason?.message);
+        }
+      });
+
+      setStudents(fullStudents);
+    } catch (error) {
+      console.warn('Failed to fetch students:', error.message);
+    } finally {
+      setLoading(false);
+    }
   }, [studentIds]);
 
   // Refresh students when screen comes into focus
@@ -397,7 +405,12 @@ const ClassDetail = ({ route, navigation }) => {
         />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContainer}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScrollBeginDrag={Keyboard.dismiss}
+      >
         {filteredStudents.map((student) => (
           <TouchableOpacity 
             key={student.id} 

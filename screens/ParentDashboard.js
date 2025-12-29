@@ -55,10 +55,10 @@ const ParentDashboard = ({ navigation, route }) => {
           }
         }
       } catch (error) {
-        // Error loading family data
+        console.warn('Failed to load family data:', error.message);
       }
     };
-    
+
     loadFamilyData();
   }, []); // Keep empty dependency to run only once on mount
 
@@ -81,6 +81,7 @@ const ParentDashboard = ({ navigation, route }) => {
       const parentAnnouncements = await getAllAnnouncements('parents');
       setAnnouncements(parentAnnouncements);
     } catch (error) {
+      console.warn('Failed to load announcements:', error.message);
     }
   }, []);
 
@@ -91,55 +92,66 @@ const ParentDashboard = ({ navigation, route }) => {
         try {
           // Only refresh if we have students to refresh
           if (students.length > 0) {
-            const updatedStudents = await Promise.all(
+            const results = await Promise.allSettled(
               students.map(student => getStudentById(student.id))
             );
+            const updatedStudents = results
+              .filter(result => result.status === 'fulfilled' && result.value)
+              .map(result => result.value);
+
+            // Log any failed fetches
+            results.forEach((result, index) => {
+              if (result.status === 'rejected') {
+                console.warn(`Failed to refresh student ${students[index]?.id}:`, result.reason?.message);
+              }
+            });
+
             // Only update if we got valid data
-            if (updatedStudents.length > 0 && updatedStudents.every(student => student)) {
+            if (updatedStudents.length > 0) {
               setStudents(updatedStudents);
             }
           }
         } catch (error) {
-          // Error refreshing students data
+          console.warn('Failed to refresh students data:', error.message);
         }
       };
       loadStudentsData();
       loadAnnouncements();
-    }, [students.length, loadAnnouncements])
+    }, [students, loadAnnouncements])
   );
 
-  // Islamic date helper function (simplified Hijri conversion)
-  const getIslamicDate = () => {
+  // Islamic date helper function (simplified Hijri conversion) - memoized to prevent recalculation
+  const islamicDate = useMemo(() => {
     const today = new Date();
     const gregorianDay = today.getDate();
     const gregorianMonth = today.toLocaleDateString('en-US', { month: 'long' });
     const gregorianYear = today.getFullYear();
-    
+
     // Simplified Hijri date approximation (deterministic calculation)
     const hijriMonths = [
       'Muharram', 'Safar', 'Rabi al-Awwal', 'Rabi al-Thani',
       'Jumada al-Awwal', 'Jumada al-Thani', 'Rajab', 'Shaban',
       'Ramadan', 'Shawwal', 'Dhul Qadah', 'Dhul Hijjah'
     ];
-    
+
     // More accurate Hijri approximation based on Gregorian date
     const islamicEpoch = new Date(622, 6, 16); // July 16, 622 CE
     const daysSinceEpoch = Math.floor((today - islamicEpoch) / (1000 * 60 * 60 * 24));
-    
+
     // Islamic year is approximately 354.37 days
     const approximateHijriYear = Math.floor(daysSinceEpoch / 354.37) + 1;
-    
+
     // Deterministic month calculation based on current date
     const daysInYear = daysSinceEpoch % 354.37;
     const monthIndex = Math.floor(daysInYear / 29.53) % 12;
     const hijriDay = Math.floor(daysInYear % 29.53) + 1;
-    
+
     return {
       gregorian: `${gregorianDay} ${gregorianMonth} ${gregorianYear}`,
       hijri: `${hijriDay} ${hijriMonths[monthIndex]} ${Math.floor(approximateHijriYear)} AH`,
       weekday: today.toLocaleDateString('en-US', { weekday: 'long' })
     };
-  };
+  }, []);
 
   const getLatestProgress = (student) => {
     if (!student.lessons || student.lessons.length === 0) {
@@ -404,7 +416,7 @@ const ParentDashboard = ({ navigation, route }) => {
     return due < today;
   };
 
-  const dateInfo = getIslamicDate();
+  const dateInfo = islamicDate;
 
   const styles = StyleSheet.create({
     container: {

@@ -1,6 +1,6 @@
 # MKZ Islamic Academy App
 
-A comprehensive React Native mobile application for managing Islamic education at MKZ Madrasah. The app serves three user types: **Administrators**, **Teachers**, and **Parents/Families**, providing tools for student management, progress tracking, attendance, behavior monitoring, and communication.
+A comprehensive React Native mobile application for managing Islamic education at MKZ Madrasah. The app serves three user types: **Administrators**, **Teachers**, and **Parents/Families**, providing tooxls for student management, progress tracking, attendance, behavior monitoring, and communication.
 
 ---
 

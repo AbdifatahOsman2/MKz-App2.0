@@ -935,10 +935,10 @@ const ParentDashboard = ({ navigation, route }) => {
         
         {students.length === 0 && (
           <View style={styles.emptyState}>
-            <MaterialCommunityIcons 
-              name="account-group" 
-              size={56} 
-              color={theme.secondaryGreen} 
+            <MaterialCommunityIcons
+              name="account-group"
+              size={56}
+              color={theme.secondaryGreen}
             />
             <Text style={styles.emptyTitle}>{t('welcomeFamilyDashboard')}</Text>
             <Text style={styles.emptySubtitle}>

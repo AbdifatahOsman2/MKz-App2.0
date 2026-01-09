@@ -179,14 +179,18 @@ const FormDropdown = ({
   const styles = StyleSheet.create({
     container: {
       marginBottom: 24,
+      width: '100%',
     },
     inputContainer: {
       position: 'relative',
+      width: '100%',
     },
     animatedContainer: {
+      width: '100%',
       transform: [{ translateX: shakeAnimation }],
     },
     dropdownTrigger: {
+      width: '100%',
       minHeight: 52,
       justifyContent: 'center',
     },
@@ -198,6 +202,7 @@ const FormDropdown = ({
       paddingTop: 20,
       paddingBottom: 12,
       minHeight: 52,
+      width: '100%',
       justifyContent: 'center',
       borderWidth: 1.5,
       shadowOffset: { width: 0, height: 2 },

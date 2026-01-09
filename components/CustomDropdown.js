@@ -59,6 +59,10 @@ const CustomDropdown = ({
   const screenWidth = Dimensions.get('window').width;
 
   const styles = StyleSheet.create({
+    container: {
+      marginBottom: 20,
+      width: '100%',
+    },
     label: {
       fontSize: 16,
       color: theme.primary,
@@ -69,6 +73,7 @@ const CustomDropdown = ({
       backgroundColor: theme.card,
       padding: 16,
       minHeight: 52,
+      width: '100%',
       borderRadius: 8,
       borderWidth: 1,
       borderColor: theme.border,
@@ -123,7 +128,7 @@ const CustomDropdown = ({
   });
 
   return (
-    <View style={{ marginBottom: 20 }}>
+    <View style={styles.container}>
       <Text style={styles.label}>{label}</Text>
       <TouchableOpacity
         style={styles.selector}

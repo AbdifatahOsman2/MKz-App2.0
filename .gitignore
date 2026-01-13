@@ -38,3 +38,5 @@ firebase-debug.log
 
 # typescript
 *.tsbuildinfo
+
+.serviceAccountKey

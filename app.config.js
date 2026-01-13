@@ -1,6 +1,6 @@
 export default {
   expo: {
-    name: "Markaz Al-Najah",
+    name: "Alrahma Academy",
     slug: "mkz",
     version: "2.1.1",
     orientation: "portrait",

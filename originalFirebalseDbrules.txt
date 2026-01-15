@@ -1,0 +1,167 @@
+rules_version = '2';
+
+service cloud.firestore {
+
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSignedIn() {
+      return isAuthenticated();
+    }
+
+    function isTeacher() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.type == "teacher";
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.type == "admin";
+    }
+
+    function isParent() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.type == "parent";
+    }
+
+    function isAnonymousParent() {
+      return isAuthenticated() &&
+             request.auth.token.firebase.sign_in_provider == 'anonymous' &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasFamilyCodeAccess(familyCode) {
+      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return userDoc.data.familyCode == familyCode;
+    }
+
+    // Users - FULL ADMIN ACCESS, user self-access
+    match /users/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Teachers - FULL ADMIN ACCESS, teacher self-access
+    match /teachers/{teacherId} {
+      allow read, write: if isSignedIn() && request.auth.uid == teacherId;
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Parents - FULL ADMIN ACCESS, parent self-access
+    match /parents/{parentId} {
+      allow read, write: if isSignedIn() && request.auth.uid == parentId;
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Students - Admin full access; teacher owns; parents read their family
+    match /students/{studentId} {
+      allow read: if isSignedIn();
+      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.token.email;
+      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.token.email;
+      allow read, create, update, delete: if isAdmin();
+      allow read: if isAnonymousParent() && hasFamilyCodeAccess(resource.data.familyCode);
+      // Allow teachers to update behavior fields on any student they can access
+      allow update: if isTeacher() && 
+                    request.resource.data.diff(resource.data).affectedKeys()
+                    .hasOnly(['behaviorScore', 'behaviorStatus', 'behaviorMonth', 'lastBehaviorUpdate', 'lastBehaviorReset', 'suspendedUntil', 'updatedAt']);
+    }
+
+    // Classes - Admin full access; teachers can access their own
+    match /classes/{classId} {
+      allow read: if isSignedIn() && (isAdmin() || resource.data.teacherId == request.auth.token.email);
+      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.token.email;
+      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.token.email;
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Families - Admin full access
+    match /families/{familyId} {
+      allow read: if isSignedIn();
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Family Codes - Admin full access
+    match /familyCodes/{code} {
+      allow read: if isSignedIn();
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Payments - Admin only (back office)
+    match /payments/{paymentId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Family Paid Marks - Admin only (back office)
+    match /familyPaidMarks/{markId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // ==========================================
+    // BEHAVIOR TRACKING SYSTEM
+    // ==========================================
+
+    // Behavior Categories - Admin can manage, Teachers can read and seed
+    match /behaviorCategories/{categoryId} {
+      // Admin full CRUD
+      allow read, create, update, delete: if isAdmin();
+      // Teachers can read all categories and create during seeding
+      allow read, create: if isTeacher();
+      // Parents can read enabled categories
+      allow read: if (isParent() || isAnonymousParent()) && resource.data.enabled == true;
+    }
+
+    // Behavior Incidents - Teachers create, Admin full access, Parents read their children's
+    match /behaviorIncidents/{incidentId} {
+      // Admin full CRUD
+      allow read, create, update, delete: if isAdmin();
+      
+      // Teachers can create incidents
+      allow create: if isTeacher();
+      
+      // Teachers can read all incidents (for their classes)
+      allow read: if isTeacher();
+      
+      // Teachers can update/delete only their own incidents
+      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.token.email;
+      
+      // Parents can read incidents for their children (by studentId match)
+      // Note: In production, you'd want to verify the parent has access to this student
+      allow read: if (isParent() || isAnonymousParent());
+    }
+
+    // ==========================================
+    // ANNOUNCEMENTS
+    // ==========================================
+    
+    match /announcements/{announcementId} {
+      // Admin full CRUD
+      allow read, create, update, delete: if isAdmin();
+
+      // Teachers can read announcements for 'teachers' or 'both' audience
+      allow read: if isTeacher() && 
+                  (resource.data.audience == 'teachers' || 
+                   resource.data.audience == 'both' ||
+                   resource.data.audience == null);
+
+      // Parents (including anonymous) can read announcements for 'parents' or 'both' audience
+      allow read: if (isParent() || isAnonymousParent()) && 
+                  (resource.data.audience == 'parents' || 
+                   resource.data.audience == 'both' ||
+                   resource.data.audience == null);
+
+      // Allow teachers and parents to update only 'readBy' field (mark as read)
+      allow update: if (isTeacher() || isParent() || isAnonymousParent()) &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

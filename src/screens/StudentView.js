@@ -33,6 +33,11 @@ import {
 } from 'lucide-react-native';
 import { getStudentById } from '../services/firebase';
 import { formatLessonForDisplay } from '../utils/quranData';
+import {
+  ARABIC_CATEGORIES,
+  getStatusColor,
+  getStatusLabel,
+} from '../utils/arabicData';
 
 export default function StudentView() {
   const { theme } = useTheme();
@@ -411,7 +416,7 @@ export default function StudentView() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.actionButton, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }]}
-                onPress={() => navigation.navigate('AttendanceDetail', { studentId: student.id })}
+                onPress={() => navigation.navigate('AttendanceView', { studentId: student.id })}
                 activeOpacity={0.7}
               >
                 <Calendar size={20} color={theme.primary} />
@@ -422,12 +427,12 @@ export default function StudentView() {
             </View>
             <TouchableOpacity
               style={[styles.actionButtonFull, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, marginTop: 12 }]}
-              onPress={() => navigation.navigate('BehaviorDetail', { studentId: student.id })}
+              onPress={() => navigation.navigate('BehaviorView', { studentId: student.id })}
               activeOpacity={0.7}
             >
               <TrendingUp size={20} color={theme.primary} />
               <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                Manage Behavior
+                View Behavior
               </Text>
             </TouchableOpacity>
           </View>
@@ -533,27 +538,44 @@ export default function StudentView() {
         )}
 
         {/* Arabic Progress */}
-        {student.arabicProgress && (
+        {/* Arabic Progress */}
+        {student.arabicProgress && student.studyType !== 'Quran' && (
           <View style={styles.section}>
             <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
               ARABIC PROGRESS
             </Text>
-            <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={styles.progressRow}>
-                <Text style={[theme.typography.body, { color: theme.muted }]}>Current Level</Text>
-                <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
-                  {student.arabicProgress.level || 'Beginner'}
-                </Text>
-              </View>
-              {student.arabicProgress.completedLessons && student.arabicProgress.completedLessons.length > 0 && (
-                <View style={[styles.progressRow, { marginTop: 8 }]}>
-                  <Text style={[theme.typography.body, { color: theme.muted }]}>Completed Lessons</Text>
-                  <Text style={[theme.typography.body, { color: theme.success, fontWeight: '600' }]}>
-                    {student.arabicProgress.completedLessons.length}
-                  </Text>
+
+            {/* Overall Progress Bar */}
+            {(() => {
+              const completedCount = ARABIC_CATEGORIES.filter(cat =>
+                student.arabicProgress[cat.id] === 'completed'
+              ).length;
+              const totalCount = ARABIC_CATEGORIES.length;
+              const progressPercent = Math.round((completedCount / totalCount) * 100);
+
+              return (
+                <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm, padding: 16, marginBottom: 12 }]}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <Text style={[theme.typography.h3, { color: theme.primary }]}>
+                      {progressPercent}% Complete
+                    </Text>
+                    <Text style={[theme.typography.body, { color: theme.muted }]}>
+                      {completedCount}/{totalCount} Skills
+                    </Text>
+                  </View>
+                  <View style={{ height: 10, backgroundColor: theme.border, borderRadius: 5, overflow: 'hidden' }}>
+                    <View
+                      style={{
+                        height: '100%',
+                        width: `${progressPercent}%`,
+                        backgroundColor: theme.success,
+                        borderRadius: 5
+                      }}
+                    />
+                  </View>
                 </View>
-              )}
-            </View>
+              );
+            })()}
           </View>
         )}
 
@@ -801,6 +823,36 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  skillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  tajweedContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  tajweedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
   },
   section: {
     marginBottom: 24,

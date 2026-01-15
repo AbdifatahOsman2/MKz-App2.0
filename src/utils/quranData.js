@@ -557,8 +557,9 @@ export const QURAN_SURAHS = [
     const content = lesson.content;
 
     if (lesson.type === 'Arabic') {
-      const level = content.arabicProgressLevel || 'N/A';
-      return `${level} - ${lesson.status || ''}`;
+      const categoryLabel = content.categoryLabel || 'Arabic Lesson';
+      const statusLabel = content.newStatus || lesson.status || 'N/A';
+      return `${categoryLabel}: ${statusLabel}`;
     } else if (lesson.type === 'Quran') {
       const surah = content.surah || 'Unknown';
       const from = content.fromAyah || '?';

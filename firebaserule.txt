@@ -65,9 +65,13 @@ service cloud.firestore {
       allow read, create, update, delete: if isAdmin();
       allow read: if isAnonymousParent() && hasFamilyCodeAccess(resource.data.familyCode);
       // Allow teachers to update behavior fields on any student they can access
-      allow update: if isTeacher() && 
+      allow update: if isTeacher() &&
                     request.resource.data.diff(resource.data).affectedKeys()
                     .hasOnly(['behaviorScore', 'behaviorStatus', 'behaviorMonth', 'lastBehaviorUpdate', 'lastBehaviorReset', 'suspendedUntil', 'updatedAt']);
+      // Allow teachers to update lesson-related fields on any student
+      allow update: if isTeacher() &&
+                    request.resource.data.diff(resource.data).affectedKeys()
+                    .hasOnly(['lessons', 'updatedAt', 'arabicProgress', 'hasCompletedArabic', 'quranProgress', 'attendance', 'behavior', 'teacherComments']);
     }
 
     // Classes - Admin full access; teachers can access their own

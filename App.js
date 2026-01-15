@@ -38,6 +38,7 @@ import ChildView from './src/screens/ChildView';
 // Lesson Screens
 import LessonForm from './src/screens/LessonForm';
 import LessonList from './src/screens/LessonList';
+import AllLessons from './src/screens/AllLessons';
 
 // Tracking Screens
 import AttendanceView from './src/screens/AttendanceView';
@@ -172,6 +173,7 @@ const AppContent = () => {
             <Stack.Screen name="ChildView" component={ChildView} />
             <Stack.Screen name="LessonForm" component={LessonForm} />
             <Stack.Screen name="LessonList" component={LessonList} />
+            <Stack.Screen name="AllLessons" component={AllLessons} />
             <Stack.Screen name="AttendanceView" component={AttendanceView} />
             <Stack.Screen name="BehaviorView" component={BehaviorView} />
             <Stack.Screen name="BehaviorHistory" component={BehaviorHistory} />

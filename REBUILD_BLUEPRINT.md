@@ -124,7 +124,12 @@
 
   // Arabic Progress
   arabicProgress: {
-    level: string,
+    letters: 'notStarted' | 'inProgress' | 'completed' | 'needsHelp',
+    harakat: 'notStarted' | 'inProgress' | 'completed' | 'needsHelp',
+    joiningLetters: 'notStarted' | 'inProgress' | 'completed' | 'needsHelp',
+    words: 'notStarted' | 'inProgress' | 'completed' | 'needsHelp',
+    sentences: 'notStarted' | 'inProgress' | 'completed' | 'needsHelp',
+    tajweedRules: { [ruleId: string]: boolean },
     completedLessons: number[]
   },
 

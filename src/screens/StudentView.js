@@ -32,7 +32,7 @@ import {
   Sunset,
 } from 'lucide-react-native';
 import { getStudentById } from '../services/firebase';
-import { formatLessonForDisplay } from '../utils/quranData';
+import { formatLessonForDisplay, getSurahByNumber } from '../utils/quranData';
 import {
   ARABIC_CATEGORIES,
   getStatusColor,
@@ -58,12 +58,33 @@ export default function StudentView() {
       setLoading(true);
       const studentData = await getStudentById(studentId);
       setStudent(studentData);
+
+      // Get recent lessons (last 5)
+      if (studentData.lessons && studentData.lessons.length > 0) {
+        const sortedLessons = [...studentData.lessons].sort((a, b) => {
+          const dateA = a.date?.seconds || 0;
+          const dateB = b.date?.seconds || 0;
+          return dateB - dateA;
+        });
+        setRecentLessons(sortedLessons.slice(0, 5));
+      } else {
+        setRecentLessons([]);
+      }
     } catch (error) {
       // Handle error
     } finally {
       setLoading(false);
     }
   };
+
+  // Helper to safely get string from potential {value, label} objects
+  const getDisplayValue = (field, defaultValue = '') => {
+    if (!field) return defaultValue;
+    if (typeof field === 'string') return field;
+    return field.value || field.label || defaultValue;
+  };
+
+  const isTeacher = user?.type === 'teacher' || user?.type === 'admin';
 
   if (loading) {
     return (
@@ -86,7 +107,6 @@ export default function StudentView() {
   }
 
   const studentName = student.name || `${student.firstName || ''} ${student.lastName || ''}`.trim();
-  const isTeacher = user?.type === 'teacher' || user?.type === 'admin';
 
   // Calculate attendance stats
   const attendanceEntries = student.attendance ? Object.values(student.attendance) : [];
@@ -164,24 +184,24 @@ export default function StudentView() {
                 {studentName}
               </Text>
               <View style={styles.profileMeta}>
-                <View style={[styles.badge, { backgroundColor: student.status === 'active' ? theme.success + '20' : theme.error + '20' }]}>
+                <View style={[styles.badge, { backgroundColor: getDisplayValue(student.status, 'active') === 'active' ? theme.success + '20' : theme.error + '20' }]}>
                   <Text style={[theme.typography.caption, {
-                    color: student.status === 'active' ? theme.success : theme.error,
+                    color: getDisplayValue(student.status, 'active') === 'active' ? theme.success : theme.error,
                     fontWeight: '600',
                     textTransform: 'capitalize'
                   }]}>
-                    {student.status || 'Active'}
+                    {getDisplayValue(student.status, 'Active')}
                   </Text>
                 </View>
                 <View style={[styles.badge, { backgroundColor: theme.secondaryGreen + '20' }]}>
                   <Text style={[theme.typography.caption, { color: theme.secondaryGreen, fontWeight: '600' }]}>
-                    {student.studyType || 'Quran'}
+                    {getDisplayValue(student.studyType, 'Quran')}
                   </Text>
                 </View>
                 {student.className && (
                   <View style={[styles.badge, { backgroundColor: theme.primary + '10' }]}>
                     <Text style={[theme.typography.caption, { color: theme.primary, fontWeight: '600' }]}>
-                      {student.className}
+                      {getDisplayValue(student.className)}
                     </Text>
                   </View>
                 )}
@@ -239,13 +259,13 @@ export default function StudentView() {
                 <View style={styles.detailItem}>
                   <Text style={[theme.typography.caption, { color: theme.muted }]}>Schedule</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                    {student.schedule.toLowerCase() === 'afternoon' ? (
+                    {getDisplayValue(student.schedule, 'morning').toLowerCase() === 'afternoon' ? (
                       <Sunset size={16} color={theme.warning} />
                     ) : (
                       <Sunrise size={16} color={theme.info} />
                     )}
                     <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginLeft: 6, textTransform: 'capitalize' }]}>
-                      {student.schedule}
+                      {getDisplayValue(student.schedule, 'Morning')}
                     </Text>
                   </View>
                 </View>
@@ -316,85 +336,116 @@ export default function StudentView() {
           )}
         </View>
 
-        {/* Stats Section */}
+        {/* Progress Section */}
         <View style={styles.section}>
           <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-            OVERVIEW STATISTICS
+            PROGRESS
           </Text>
 
-          {/* Main Stats Grid */}
-          <View style={styles.statsGrid}>
-            {/* Attendance Stat */}
-            <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={[styles.statIcon, { backgroundColor: theme.success + '20' }]}>
-                <Calendar size={24} color={theme.success} />
-              </View>
-              <Text style={[theme.typography.h1, { color: theme.primary, marginTop: 12 }]}>
-                {attendanceRate}%
-              </Text>
-              <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4 }]}>
-                Attendance
-              </Text>
-              <Text style={[theme.typography.caption, { color: theme.muted, fontSize: 11 }]}>
-                {presentDays}/{totalDays} days
-              </Text>
-            </View>
+          {/* Quran Progress */}
+          {getDisplayValue(student.studyType) === 'Quran' && student.quranProgress && (() => {
+            const currentSurah = getSurahByNumber(student.quranProgress.currentSurah || 1);
+            const completedCount = student.quranProgress.completedSurahs?.length || 0;
+            const totalSurahs = 114;
+            const progressPercent = Math.round((completedCount / totalSurahs) * 100);
 
-            {/* Lessons Stat */}
-            <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={[styles.statIcon, { backgroundColor: theme.info + '20' }]}>
-                <BookOpen size={24} color={theme.info} />
-              </View>
-              <Text style={[theme.typography.h1, { color: theme.primary, marginTop: 12 }]}>
-                {(student.lessons || []).length}
-              </Text>
-              <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4 }]}>
-                Total Lessons
-              </Text>
-            </View>
-
-            {/* Behavior Stat */}
-            <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={[styles.statIcon, { backgroundColor: getBehaviorColor() + '20' }]}>
-                <Award size={24} color={getBehaviorColor()} />
-              </View>
-              <Text style={[theme.typography.h1, { color: theme.primary, marginTop: 12 }]}>
-                {student.behaviorScore || 100}
-              </Text>
-              <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4 }]}>
-                Behavior Score
-              </Text>
-              <Text style={[theme.typography.caption, { color: getBehaviorColor(), fontSize: 11, textTransform: 'capitalize' }]}>
-                {(student.behaviorStatus || 'excellent').replace('_', ' ')}
-              </Text>
-            </View>
-          </View>
-
-          {/* Detailed Attendance Breakdown */}
-          {totalDays > 0 && (
-            <View style={[styles.attendanceBreakdown, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={styles.breakdownRow}>
-                <View style={styles.breakdownItem}>
-                  <View style={[styles.breakdownDot, { backgroundColor: theme.success }]} />
-                  <Text style={[theme.typography.caption, { color: theme.muted, marginLeft: 6 }]}>
-                    Present: {presentDays}
+            return (
+              <View style={[
+                styles.progressCard,
+                {
+                  backgroundColor: theme.secondaryGreen + '10',
+                  borderLeftWidth: 4,
+                  borderLeftColor: theme.secondaryGreen,
+                  padding: 16,
+                  ...theme.shadows.md
+                }
+              ]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+                  <BookOpen size={20} color={theme.secondaryGreen} strokeWidth={2.5} />
+                  <Text style={[theme.typography.h3, { color: theme.primary, marginLeft: 8 }]}>
+                    Quran Progress
                   </Text>
                 </View>
-                <View style={styles.breakdownItem}>
-                  <View style={[styles.breakdownDot, { backgroundColor: theme.error }]} />
-                  <Text style={[theme.typography.caption, { color: theme.muted, marginLeft: 6 }]}>
-                    Absent: {absentDays}
+
+                <View style={[styles.progressRow, { marginBottom: 12 }]}>
+                  <Text style={[theme.typography.body, { color: theme.muted }]}>Current Surah</Text>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[theme.typography.h3, { color: theme.secondaryGreen, fontWeight: '700' }]}>
+                      {currentSurah?.name || 'Al-Fatihah'}
+                    </Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 2 }]}>
+                      Surah {student.quranProgress.currentSurah || 1}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.progressRow, { marginBottom: 12 }]}>
+                  <Text style={[theme.typography.body, { color: theme.muted }]}>Current Ayah</Text>
+                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
+                    {student.quranProgress.currentAyah || 1} / {currentSurah?.ayahCount || 7}
                   </Text>
                 </View>
-                <View style={styles.breakdownItem}>
-                  <View style={[styles.breakdownDot, { backgroundColor: theme.warning }]} />
-                  <Text style={[theme.typography.caption, { color: theme.muted, marginLeft: 6 }]}>
-                    Late: {lateDays}
+
+                <View style={{ marginTop: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <Text style={[theme.typography.body, { color: theme.muted }]}>
+                      Surahs Completed
+                    </Text>
+                    <Text style={[theme.typography.body, { color: theme.success, fontWeight: '700' }]}>
+                      {completedCount} / {totalSurahs}
+                    </Text>
+                  </View>
+
+                  <View style={{ height: 8, backgroundColor: theme.border, borderRadius: 4, overflow: 'hidden' }}>
+                    <View
+                      style={{
+                        height: '100%',
+                        width: `${progressPercent}%`,
+                        backgroundColor: theme.success,
+                        borderRadius: 4
+                      }}
+                    />
+                  </View>
+
+                  <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4, textAlign: 'right' }]}>
+                    {progressPercent}% Complete
                   </Text>
                 </View>
               </View>
-            </View>
-          )}
+            );
+          })()}
+
+          {/* Arabic Progress */}
+          {getDisplayValue(student.studyType) !== 'Quran' && student.arabicProgress && (() => {
+            const completedCount = ARABIC_CATEGORIES.filter(cat =>
+              student.arabicProgress[cat.id] === 'completed'
+            ).length;
+            const totalCount = ARABIC_CATEGORIES.length;
+            const progressPercent = Math.round((completedCount / totalCount) * 100);
+
+            return (
+              <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm, padding: 16 }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <Text style={[theme.typography.h3, { color: theme.primary }]}>
+                    {progressPercent}% Complete
+                  </Text>
+                  <Text style={[theme.typography.body, { color: theme.muted }]}>
+                    {completedCount}/{totalCount} Skills
+                  </Text>
+                </View>
+                <View style={{ height: 10, backgroundColor: theme.border, borderRadius: 5, overflow: 'hidden' }}>
+                  <View
+                    style={{
+                      height: '100%',
+                      width: `${progressPercent}%`,
+                      backgroundColor: theme.success,
+                      borderRadius: 5
+                    }}
+                  />
+                </View>
+              </View>
+            );
+          })()}
         </View>
 
         {/* Quick Actions - Only for Teachers/Admin */}
@@ -489,36 +540,7 @@ export default function StudentView() {
           </View>
         )}
 
-        {/* Quran Progress */}
-        {student.quranProgress && (
-          <View style={styles.section}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              QURAN PROGRESS
-            </Text>
-            <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={styles.progressRow}>
-                <Text style={[theme.typography.body, { color: theme.muted }]}>Current Surah</Text>
-                <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
-                  {student.quranProgress.currentSurah || 1}
-                </Text>
-              </View>
-              <View style={[styles.progressRow, { marginTop: 8 }]}>
-                <Text style={[theme.typography.body, { color: theme.muted }]}>Current Ayah</Text>
-                <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
-                  {student.quranProgress.currentAyah || 1}
-                </Text>
-              </View>
-              {student.quranProgress.completedSurahs && student.quranProgress.completedSurahs.length > 0 && (
-                <View style={[styles.progressRow, { marginTop: 8 }]}>
-                  <Text style={[theme.typography.body, { color: theme.muted }]}>Completed Surahs</Text>
-                  <Text style={[theme.typography.body, { color: theme.success, fontWeight: '600' }]}>
-                    {student.quranProgress.completedSurahs.length}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </View>
-        )}
+
 
         {/* Quran Memorization */}
         {student.quranMemorization && student.quranMemorization.length > 0 && (
@@ -537,47 +559,7 @@ export default function StudentView() {
           </View>
         )}
 
-        {/* Arabic Progress */}
-        {/* Arabic Progress */}
-        {student.arabicProgress && student.studyType !== 'Quran' && (
-          <View style={styles.section}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              ARABIC PROGRESS
-            </Text>
 
-            {/* Overall Progress Bar */}
-            {(() => {
-              const completedCount = ARABIC_CATEGORIES.filter(cat =>
-                student.arabicProgress[cat.id] === 'completed'
-              ).length;
-              const totalCount = ARABIC_CATEGORIES.length;
-              const progressPercent = Math.round((completedCount / totalCount) * 100);
-
-              return (
-                <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm, padding: 16, marginBottom: 12 }]}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <Text style={[theme.typography.h3, { color: theme.primary }]}>
-                      {progressPercent}% Complete
-                    </Text>
-                    <Text style={[theme.typography.body, { color: theme.muted }]}>
-                      {completedCount}/{totalCount} Skills
-                    </Text>
-                  </View>
-                  <View style={{ height: 10, backgroundColor: theme.border, borderRadius: 5, overflow: 'hidden' }}>
-                    <View
-                      style={{
-                        height: '100%',
-                        width: `${progressPercent}%`,
-                        backgroundColor: theme.success,
-                        borderRadius: 5
-                      }}
-                    />
-                  </View>
-                </View>
-              );
-            })()}
-          </View>
-        )}
 
         {/* Teacher Comments */}
         {teacherComments.length > 0 && (

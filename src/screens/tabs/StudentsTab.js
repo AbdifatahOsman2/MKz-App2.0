@@ -11,11 +11,17 @@ import {
   Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllStudents, getTeacherClasses, getStudentsByClassId, updateStudentAttendance } from '../../services/firebase';
 import { Plus, Search, User, BookOpen, CheckCircle, XCircle, Clock } from 'lucide-react-native';
+
+// Cache configuration
+const STUDENTS_CACHE_KEY = '@students_cache';
+const CACHE_TIMESTAMP_KEY = '@students_cache_timestamp';
+const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
 // Separate component for student card to properly use React hooks
 const StudentCard = ({ item, user, theme, attendanceStatus, submittingAttendance, handleAttendance, handleAddLesson, navigation }) => {
@@ -261,75 +267,123 @@ export default function StudentsTab() {
   const [attendanceStatus, setAttendanceStatus] = useState({}); // Track attendance per student
   const [submittingAttendance, setSubmittingAttendance] = useState({}); // Track loading state
 
-  useEffect(() => {
-    loadStudents();
-  }, [user]);
+  // Use useFocusEffect to reload on screen focus
+  useFocusEffect(
+    React.useCallback(() => {
+      loadStudents();
+    }, [user])
+  );
 
   useEffect(() => {
     filterStudents();
   }, [searchQuery, students]);
 
-  const loadStudents = async () => {
+  const loadStudents = async (forceRefresh = false) => {
     try {
-      setLoading(true);
-      let studentsData = [];
+      // Try to load from cache first for instant display
+      if (!forceRefresh) {
+        const cachedData = await AsyncStorage.getItem(STUDENTS_CACHE_KEY);
+        if (cachedData) {
+          const students = JSON.parse(cachedData);
+          setStudents(students);
+          setFilteredStudents(students);
+          setLoading(false); // Show cached data immediately
 
-      if (user?.type === 'admin') {
-        studentsData = await getAllStudents();
-      } else if (user?.type === 'teacher') {
-        // Fetch classes first
-        const classes = await getTeacherClasses(user.uid);
-
-        // OPTIMIZATION: Fetch all students in parallel instead of sequentially
-        const studentPromises = classes.map(classItem =>
-          getStudentsByClassId(classItem.id)
-        );
-
-        const classStudentsArrays = await Promise.all(studentPromises);
-
-        // Flatten the results
-        studentsData = classStudentsArrays.flat();
-
-        // Remove duplicates (in case student is in multiple classes)
-        const uniqueStudents = [];
-        const seenIds = new Set();
-        for (const student of studentsData) {
-          if (!seenIds.has(student.id)) {
-            seenIds.add(student.id);
-            uniqueStudents.push(student);
+          // Load today's attendance from cached data
+          if (user?.type === 'teacher') {
+            const today = getLocalDateString();
+            const todayAttendance = {};
+            students.forEach((student) => {
+              if (student.attendance?.[today]) {
+                todayAttendance[student.id] = student.attendance[today].status;
+              }
+            });
+            setAttendanceStatus(todayAttendance);
           }
         }
-        studentsData = uniqueStudents;
-
-      } else if (user?.type === 'parent') {
-        const allStudents = await getAllStudents();
-        studentsData = allStudents.filter(
-          (student) => student.familyCode === user.familyCode
-        );
       }
 
-      setStudents(studentsData);
-      setFilteredStudents(studentsData);
+      // Check if cache is fresh
+      const timestamp = await AsyncStorage.getItem(CACHE_TIMESTAMP_KEY);
+      const now = Date.now();
+      const cacheAge = timestamp ? now - parseInt(timestamp) : CACHE_DURATION + 1;
 
-      // Load today's attendance for each student (teachers only)
-      if (user?.type === 'teacher') {
-        const today = new Date().toISOString().split('T')[0];
-        const todayAttendance = {};
+      // Fetch fresh data if cache is stale or forced refresh
+      if (forceRefresh || cacheAge > CACHE_DURATION) {
+        setLoading(true);
+        let studentsData = [];
 
-        // OPTIMIZATION: Process attendance data synchronously (it's already loaded)
-        studentsData.forEach((student) => {
-          if (student.attendance?.[today]) {
-            todayAttendance[student.id] = student.attendance[today].status;
+        if (user?.type === 'admin') {
+          studentsData = await getAllStudents();
+        } else if (user?.type === 'teacher') {
+          // Fetch classes first
+          const classes = await getTeacherClasses(user.uid);
+
+          // OPTIMIZATION: Fetch all students in parallel instead of sequentially
+          const studentPromises = classes.map(classItem =>
+            getStudentsByClassId(classItem.id)
+          );
+
+          const classStudentsArrays = await Promise.all(studentPromises);
+
+          // Flatten the results
+          studentsData = classStudentsArrays.flat();
+
+          // Remove duplicates (in case student is in multiple classes)
+          const uniqueStudents = [];
+          const seenIds = new Set();
+          for (const student of studentsData) {
+            if (!seenIds.has(student.id)) {
+              seenIds.add(student.id);
+              uniqueStudents.push(student);
+            }
           }
-        });
+          studentsData = uniqueStudents;
 
-        setAttendanceStatus(todayAttendance);
+        } else if (user?.type === 'parent') {
+          const allStudents = await getAllStudents();
+          studentsData = allStudents.filter(
+            (student) => student.familyCode === user.familyCode
+          );
+        }
+
+        // Update cache with fresh data
+        await AsyncStorage.setItem(STUDENTS_CACHE_KEY, JSON.stringify(studentsData));
+        await AsyncStorage.setItem(CACHE_TIMESTAMP_KEY, now.toString());
+
+        setStudents(studentsData);
+        setFilteredStudents(studentsData);
+
+        // Load today's attendance for each student (teachers only)
+        if (user?.type === 'teacher') {
+          // Use local timezone date to avoid UTC offset issues
+          const today = getLocalDateString();
+          const todayAttendance = {};
+
+          // OPTIMIZATION: Process attendance data synchronously (it's already loaded)
+          studentsData.forEach((student) => {
+            if (student.attendance?.[today]) {
+              todayAttendance[student.id] = student.attendance[today].status;
+            }
+          });
+
+          setAttendanceStatus(todayAttendance);
+        }
+
+        setLoading(false);
       }
     } catch (error) {
       // Handle error silently
-    } finally {
       setLoading(false);
     }
+  };
+
+  // Helper function to get local date string in YYYY-MM-DD format
+  const getLocalDateString = (date = new Date()) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   };
 
   const filterStudents = () => {
@@ -363,9 +417,8 @@ export default function StudentsTab() {
     // Trigger button press animation
     animateButtonFn(animValue);
 
-    // Get today's date string
-    const today = new Date();
-    const dateStr = today.toISOString().split('T')[0]; // Format: YYYY-MM-DD
+    // Get today's date string in local timezone
+    const dateStr = getLocalDateString();
 
     try {
       // Set submitting state for this student
@@ -376,6 +429,9 @@ export default function StudentsTab() {
 
       // Update local state to reflect the change
       setAttendanceStatus(prev => ({ ...prev, [studentId]: status }));
+
+      // Invalidate cache to trigger fresh data fetch on next load
+      await AsyncStorage.removeItem(CACHE_TIMESTAMP_KEY);
 
       // Success animation - brief scale up
       Animated.sequence([
@@ -477,8 +533,8 @@ export default function StudentsTab() {
             {searchQuery
               ? 'Try adjusting your search'
               : user?.type === 'admin'
-              ? 'Add your first student to get started'
-              : 'No students assigned yet'}
+                ? 'Add your first student to get started'
+                : 'No students assigned yet'}
           </Text>
         </View>
       )}

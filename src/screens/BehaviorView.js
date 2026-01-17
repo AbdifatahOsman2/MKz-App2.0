@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import {
   View,
   Text,
@@ -7,9 +7,14 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  Modal,
+  TextInput,
+  Alert,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { UserContext } from '../context/UserContext';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import {
   ChevronLeft,
@@ -20,13 +25,26 @@ import {
   Award,
   Calendar,
   User as UserIcon,
+  Plus,
+  X,
+  CheckCircle,
 } from 'lucide-react-native';
-import { getStudentById } from '../services/firebase';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { getStudentById, updateStudentRecord } from '../services/firebase';
+import { collection, query, where, getDocs, addDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
+
+// Predefined behavior categories with point deductions
+const BEHAVIOR_CATEGORIES = [
+  { id: 'disruptive', label: 'Disruptive Behavior', points: 10 },
+  { id: 'disrespectful', label: 'Disrespectful', points: 15 },
+  { id: 'incomplete_work', label: 'Incomplete Work', points: 5 },
+  { id: 'tardiness', label: 'Tardiness', points: 5 },
+  { id: 'other', label: 'Other', points: 0 },
+];
 
 export default function BehaviorView() {
   const { theme } = useTheme();
+  const { user } = useContext(UserContext);
   const navigation = useNavigation();
   const route = useRoute();
   const { studentId } = route.params;
@@ -35,6 +53,14 @@ export default function BehaviorView() {
   const [loading, setLoading] = useState(true);
   const [allIncidents, setAllIncidents] = useState([]);
   const [groupedIncidents, setGroupedIncidents] = useState({});
+
+  // Form state
+  const [modalVisible, setModalVisible] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState(null);
+  const [pointsToDeduct, setPointsToDeduct] = useState('');
+  const [incidentDescription, setIncidentDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
 
   useEffect(() => {
     loadStudentAndIncidents();
@@ -102,6 +128,88 @@ export default function BehaviorView() {
     });
 
     setGroupedIncidents(grouped);
+  };
+
+  const handleCategorySelect = (category) => {
+    setSelectedCategory(category.id);
+    setPointsToDeduct(category.points.toString());
+  };
+
+  const handleOpenModal = () => {
+    setModalVisible(true);
+  };
+
+  const handleCloseModal = () => {
+    setModalVisible(false);
+    // Reset form
+    setSelectedCategory(null);
+    setPointsToDeduct('');
+    setIncidentDescription('');
+  };
+
+  const handleSubmitIncident = async () => {
+    // Validation
+    if (!selectedCategory) {
+      Alert.alert('Error', 'Please select a behavior category');
+      return;
+    }
+    if (!pointsToDeduct || parseInt(pointsToDeduct) <= 0) {
+      Alert.alert('Error', 'Please enter valid points to deduct');
+      return;
+    }
+    if (!incidentDescription.trim()) {
+      Alert.alert('Error', 'Please provide a description of the incident');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      const points = parseInt(pointsToDeduct);
+      const category = BEHAVIOR_CATEGORIES.find(c => c.id === selectedCategory);
+      const now = new Date();
+      const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+      // Create incident document
+      const incidentData = {
+        studentId,
+        category: selectedCategory,
+        categoryLabel: category?.label || selectedCategory,
+        pointsDeducted: points,
+        description: incidentDescription.trim(),
+        createdAt: now.toISOString(),
+        month: monthKey,
+        teacherName: user?.name || user?.email || 'Unknown',
+      };
+
+      await addDoc(collection(db, 'behaviorIncidents'), incidentData);
+
+      // Update student's behavior score
+      const newScore = Math.max(0, (student.behaviorScore || 100) - points);
+
+      // Determine status based on score
+      let newStatus = 'excellent';
+      if (newScore < 50) newStatus = 'suspended';
+      else if (newScore < 70) newStatus = 'needs_improvement';
+      else if (newScore < 90) newStatus = 'good';
+
+      await updateStudentRecord(studentId, {
+        behaviorScore: newScore,
+        behaviorStatus: newStatus,
+      });
+
+      // Reload data
+      await loadStudentAndIncidents();
+
+      // Close modal and show success
+      handleCloseModal();
+      Alert.alert('Success', 'Behavior incident recorded successfully');
+    } catch (error) {
+      console.error('Error submitting incident:', error);
+      Alert.alert('Error', 'Failed to save incident. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const getBehaviorStatusColor = (status) => {
@@ -283,6 +391,15 @@ export default function BehaviorView() {
         <ChevronLeft size={28} color={theme.primary} strokeWidth={2} />
       </TouchableOpacity>
 
+      {/* Floating Plus Button */}
+      <TouchableOpacity
+        style={[styles.floatingPlusButton, { backgroundColor: theme.secondaryGreen }]}
+        onPress={handleOpenModal}
+        activeOpacity={0.8}
+      >
+        <Plus size={26} color={theme.white} strokeWidth={2.5} />
+      </TouchableOpacity>
+
       {/* Behavior List */}
       <ScrollView
         style={styles.scrollView}
@@ -371,6 +488,165 @@ export default function BehaviorView() {
         {/* Bottom spacing */}
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Bottom Sheet Modal */}
+      <Modal
+        visible={modalVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={handleCloseModal}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={handleCloseModal}
+          />
+          <View style={[styles.modalContent, { backgroundColor: theme.card }]}>
+            {/* Modal Header */}
+            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+              <Text style={[styles.modalTitle, { color: theme.primary }]}>
+                Record Behavior Incident
+              </Text>
+              <TouchableOpacity onPress={handleCloseModal} style={styles.closeButton}>
+                <X size={24} color={theme.muted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
+              {/* Category Selection */}
+              <Text style={[styles.fieldLabel, { color: theme.muted }]}>
+                BEHAVIOR CATEGORY
+              </Text>
+              <View style={styles.categoriesGrid}>
+                {BEHAVIOR_CATEGORIES.map((category) => (
+                  <TouchableOpacity
+                    key={category.id}
+                    style={[
+                      styles.categoryOption,
+                      {
+                        backgroundColor: selectedCategory === category.id
+                          ? theme.secondaryGreen + '15'
+                          : theme.background,
+                        borderColor: selectedCategory === category.id
+                          ? theme.secondaryGreen
+                          : theme.border,
+                      },
+                    ]}
+                    onPress={() => handleCategorySelect(category)}
+                  >
+                    <Text
+                      style={[
+                        styles.categoryOptionText,
+                        {
+                          color: selectedCategory === category.id
+                            ? theme.secondaryGreen
+                            : theme.primary,
+                        },
+                      ]}
+                    >
+                      {category.label}
+                    </Text>
+                    {category.points > 0 && (
+                      <Text
+                        style={[
+                          styles.categoryPoints,
+                          {
+                            color: selectedCategory === category.id
+                              ? theme.error
+                              : theme.muted,
+                          },
+                        ]}
+                      >
+                        -{category.points} pts
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Points to Deduct */}
+              <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
+                POINTS TO DEDUCT
+              </Text>
+              <TextInput
+                style={[
+                  styles.pointsInput,
+                  {
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                    color: theme.primary,
+                  },
+                ]}
+                value={pointsToDeduct}
+                onChangeText={setPointsToDeduct}
+                keyboardType="number-pad"
+                placeholder="Enter points"
+                placeholderTextColor={theme.muted}
+                editable={selectedCategory === 'other'}
+              />
+
+              {/* Description */}
+              <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
+                DESCRIPTION
+              </Text>
+              <TextInput
+                style={[
+                  styles.descriptionInput,
+                  {
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                    color: theme.primary,
+                  },
+                ]}
+                value={incidentDescription}
+                onChangeText={setIncidentDescription}
+                multiline
+                numberOfLines={4}
+                placeholder="Describe what happened..."
+                placeholderTextColor={theme.muted}
+                textAlignVertical="top"
+              />
+            </ScrollView>
+
+            {/* Modal Footer */}
+            <View style={[styles.modalFooter, { borderTopColor: theme.border }]}>
+              <TouchableOpacity
+                style={[styles.cancelButton, { borderColor: theme.border }]}
+                onPress={handleCloseModal}
+                disabled={submitting}
+              >
+                <Text style={[styles.cancelButtonText, { color: theme.muted }]}>
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.submitButton,
+                  { backgroundColor: theme.secondaryGreen },
+                  submitting && styles.buttonDisabled,
+                ]}
+                onPress={handleSubmitIncident}
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <ActivityIndicator size="small" color={theme.white} />
+                ) : (
+                  <>
+                    <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
+                    <Text style={[styles.submitButtonText, { color: theme.white }]}>
+                      Submit
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -540,5 +816,153 @@ const styles = StyleSheet.create({
   infoText: {
     fontSize: 13,
     fontWeight: '500',
+  },
+  floatingPlusButton: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 50 : 20,
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1000,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 8,
+      },
+    }),
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  modalContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '85%',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 16,
+      },
+    }),
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    borderBottomWidth: 1,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  closeButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBody: {
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: 10,
+  },
+  categoriesGrid: {
+    gap: 10,
+  },
+  categoryOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 2,
+  },
+  categoryOptionText: {
+    fontSize: 15,
+    fontWeight: '600',
+    flex: 1,
+  },
+  categoryPoints: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginLeft: 12,
+  },
+  pointsInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  descriptionInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: 15,
+    minHeight: 120,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    borderTopWidth: 1,
+  },
+  cancelButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  submitButton: {
+    flex: 1,
+    flexDirection: 'row',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
   },
 });

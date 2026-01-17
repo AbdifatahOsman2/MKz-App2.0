@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
@@ -19,8 +20,12 @@ import {
   AlertCircle,
   Clock,
   TrendingUp,
+  Check,
+  X,
+  BookOpen,
 } from 'lucide-react-native';
-import { getStudentById } from '../services/firebase';
+import { getStudentById, updateSpecificLesson } from '../services/firebase';
+import { Timestamp } from 'firebase/firestore';
 import { formatLessonForDisplay } from '../utils/quranData';
 
 export default function AllLessons() {
@@ -32,6 +37,9 @@ export default function AllLessons() {
   const [student, setStudent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [groupedLessons, setGroupedLessons] = useState({});
+  // Track which lessons are being updated (by index) with their new status
+  const [updatingLessons, setUpdatingLessons] = useState({});
+
 
   useEffect(() => {
     loadStudent();
@@ -137,9 +145,224 @@ export default function AllLessons() {
     });
   };
 
+  const updateHomeworkStatus = async (lessonIndex, status) => {
+    try {
+      console.log('Updating homework status for lesson', lessonIndex, 'to', status);
+
+      const lessonToUpdate = student.lessons[lessonIndex];
+
+      if (!lessonToUpdate || !lessonToUpdate.homework) {
+        console.log('No lesson or homework found');
+        return;
+      }
+
+      // Mark this lesson as updating (triggers animation) - store boolean, not string
+      setUpdatingLessons(prev => ({ ...prev, [lessonIndex]: true }));
+
+      // Optimistically update local state immediately
+      const updatedLessons = student.lessons.map((lesson, idx) => {
+        if (idx === lessonIndex) {
+          return {
+            ...lesson,
+            homework: {
+              ...lesson.homework,
+              status: status,
+              ...(status === 'completed' && { completedAt: new Date().toISOString() })
+            }
+          };
+        }
+        return lesson;
+      });
+
+      // Update local student state immediately (no page reload!)
+      setStudent(prev => ({
+        ...prev,
+        lessons: updatedLessons
+      }));
+
+      // Create homework update object for Firebase
+      const homeworkUpdate = {
+        status: status,
+        ...(status === 'completed' && { completedAt: Timestamp.now() })
+      };
+
+      const updates = {
+        homework: {
+          ...lessonToUpdate.homework,
+          ...homeworkUpdate
+        }
+      };
+
+      // Save to Firebase in background
+      await updateSpecificLesson(studentId, lessonToUpdate, updates);
+      console.log('Lesson saved to Firebase');
+
+      // Clear updating state after short delay (animation complete)
+      setTimeout(() => {
+        setUpdatingLessons(prev => {
+          const newState = { ...prev };
+          delete newState[lessonIndex];
+          return newState;
+        });
+      }, 500);
+
+    } catch (error) {
+      console.error('Error updating homework status:', error);
+      // Revert on error
+      await loadStudent();
+      setUpdatingLessons({});
+    }
+  };
+
+  // Animated homework section component with fade effect
+  const AnimatedHomeworkSection = ({ lesson, index }) => {
+    const fadeAnim = useRef(new Animated.Value(1)).current;
+    const [isCollapsing, setIsCollapsing] = useState(false);
+    const isUpdating = updatingLessons[index];
+
+    useEffect(() => {
+      if (isUpdating && !isCollapsing) {
+        setIsCollapsing(true);
+        // Animate fade out only
+        Animated.timing(fadeAnim, {
+          toValue: 0,
+          duration: 300,
+          useNativeDriver: true,
+        }).start();
+      }
+    }, [isUpdating, isCollapsing]);
+
+    // Don't show actions if homework is already completed
+    if (lesson.homework?.status === 'completed') {
+      return (
+        <Animated.View
+          style={[
+            styles.homeworkContainer,
+            {
+              backgroundColor: theme.success + '10',
+              borderColor: theme.success,
+              opacity: fadeAnim,
+            },
+          ]}
+        >
+          <View style={styles.homeworkHeader}>
+            <CheckCircle size={16} color={theme.success} />
+            <Text style={[styles.homeworkTitle, { color: theme.success }]}>
+              Homework Completed
+            </Text>
+          </View>
+          {lesson.homework.details && (
+            <Text style={[styles.homeworkDetails, { color: theme.primary }]}>
+              {lesson.homework.details}
+            </Text>
+          )}
+        </Animated.View>
+      );
+    }
+
+    // Show needs_help status
+    if (lesson.homework?.status === 'needs_help') {
+      return (
+        <View
+          style={[
+            styles.homeworkContainer,
+            {
+              backgroundColor: theme.error + '10',
+              borderColor: theme.error,
+            },
+          ]}
+        >
+          <View style={styles.homeworkHeader}>
+            <AlertCircle size={16} color={theme.error} />
+            <Text style={[styles.homeworkTitle, { color: theme.error }]}>
+              Needs Help
+            </Text>
+          </View>
+          {lesson.homework.details && (
+            <Text style={[styles.homeworkDetails, { color: theme.primary }]}>
+              {lesson.homework.details}
+            </Text>
+          )}
+        </View>
+      );
+    }
+
+    // Show action buttons (with fade animation when updating)
+    return (
+      <Animated.View
+        style={[
+          styles.homeworkContainer,
+          {
+            backgroundColor: theme.info + '10',
+            borderColor: theme.info,
+            opacity: fadeAnim,
+          },
+        ]}
+      >
+        <View style={styles.homeworkHeader}>
+          <BookOpen size={16} color={theme.info} />
+          <Text style={[styles.homeworkTitle, { color: theme.info }]}>
+            Homework Assigned
+          </Text>
+        </View>
+
+        {lesson.homework?.details && (
+          <Text style={[styles.homeworkDetails, { color: theme.primary }]}>
+            {lesson.homework.details}
+          </Text>
+        )}
+
+        {lesson.homework?.dueDate && (
+          <Text style={[styles.homeworkDue, { color: theme.muted }]}>
+            Due: {lesson.homework.dueDate}
+          </Text>
+        )}
+
+        <View style={styles.homeworkActions}>
+          <Text style={[styles.homeworkActionsLabel, { color: theme.muted }]}>
+            Mark as:
+          </Text>
+          <View style={styles.homeworkButtons}>
+            <TouchableOpacity
+              style={[styles.homeworkButton, { backgroundColor: theme.success + '20', borderColor: theme.success }]}
+              onPress={() => updateHomeworkStatus(index, 'completed')}
+              activeOpacity={0.7}
+              disabled={isUpdating}
+            >
+              <CheckCircle size={14} color={theme.success} strokeWidth={2.5} />
+              <Text style={[styles.homeworkButtonText, { color: theme.success }]}>
+                Passed
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.homeworkButton, { backgroundColor: theme.error + '20', borderColor: theme.error }]}
+              onPress={() => updateHomeworkStatus(index, 'needs_help')}
+              activeOpacity={0.7}
+              disabled={isUpdating}
+            >
+              <AlertCircle size={14} color={theme.error} strokeWidth={2.5} />
+              <Text style={[styles.homeworkButtonText, { color: theme.error }]}>
+                Needs Help
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Animated.View>
+    );
+  };
+
   const LessonCard = ({ lesson, index }) => {
     const lessonColor = lesson.type === 'Quran' ? theme.secondaryGreen : theme.info;
     const date = lesson.date?.seconds;
+
+    // Debug logging
+    console.log('Lesson', index, ':', {
+      hasHomework: !!lesson.homework,
+      homeworkAssigned: lesson.homework?.assigned,
+      homeworkStatus: lesson.homework?.status,
+      fullHomework: lesson.homework
+    });
 
     return (
       <View
@@ -199,6 +422,11 @@ export default function AllLessons() {
             </View>
           )}
         </View>
+
+        {/* Homework Section - Now using animated component */}
+        {lesson.homework?.assigned && (
+          <AnimatedHomeworkSection lesson={lesson} index={index} />
+        )}
 
         {/* Notes if present */}
         {lesson.notes && (
@@ -276,9 +504,24 @@ export default function AllLessons() {
         showsVerticalScrollIndicator={false}
       >
         {/* Student Name Header */}
-        <View style={styles.titleContainer}>
+        <View
+          style={[
+            styles.titleContainer,
+            {
+              backgroundColor: theme.card,
+              borderColor: theme.border,
+              ...theme.shadows.sm,
+            }
+          ]}
+        >
+          <Text style={[styles.studentNameLabel, { color: theme.muted }]}>
+            Student
+          </Text>
           <Text style={[styles.studentName, { color: theme.primary }]}>
-            {student.firstName || student.name}'s Lessons
+            {student.firstName && student.lastName
+              ? `${student.firstName} ${student.lastName}`
+              : student.firstName || student.name || 'Unknown Student'
+            }
           </Text>
           <Text style={[styles.totalCount, { color: theme.muted }]}>
             {totalLessons} {totalLessons === 1 ? 'lesson' : 'lessons'} recorded
@@ -358,10 +601,20 @@ const styles = StyleSheet.create({
     paddingTop: 60,
   },
   titleContainer: {
-    marginBottom: 32,
+    marginBottom: 24,
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  studentNameLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: 8,
   },
   studentName: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: '700',
     marginBottom: 6,
     letterSpacing: -0.5,
@@ -455,5 +708,65 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontStyle: 'italic',
     lineHeight: 20,
+  },
+  homeworkContainer: {
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderLeftWidth: 4,
+  },
+  homeworkHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  homeworkTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  homeworkDetails: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 6,
+  },
+  homeworkDue: {
+    fontSize: 13,
+    marginBottom: 12,
+  },
+  homeworkActions: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0,0,0,0.05)',
+  },
+  homeworkActionsLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  homeworkButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  homeworkButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1.5,
+  },
+  homeworkButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

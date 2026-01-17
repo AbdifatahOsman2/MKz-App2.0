@@ -71,7 +71,7 @@ service cloud.firestore {
       // Allow teachers to update lesson-related fields on any student
       allow update: if isTeacher() &&
                     request.resource.data.diff(resource.data).affectedKeys()
-                    .hasOnly(['lessons', 'updatedAt', 'arabicProgress', 'hasCompletedArabic', 'quranProgress', 'attendance', 'behavior', 'teacherComments']);
+                    .hasOnly(['lessons', 'updatedAt', 'lastUpdated', 'arabicProgress', 'hasCompletedArabic', 'quranProgress', 'attendance', 'behavior', 'teacherComments']);
     }
 
     // Classes - Admin full access; teachers can access their own

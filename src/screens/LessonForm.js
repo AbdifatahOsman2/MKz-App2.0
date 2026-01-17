@@ -17,6 +17,7 @@ import { CustomInput } from '../components/form/CustomInput';
 import { CustomSwitch } from '../components/form/CustomSwitch';
 import { User, BookOpen, AlertCircle, CheckCircle, ChevronLeft, Check, FileText, Calendar, ClipboardList, Award, TrendingUp } from 'lucide-react-native';
 import { getStudentById, updateStudentLessons, updateStudentRecord } from '../services/firebase';
+import { Timestamp } from 'firebase/firestore';
 import {
   QURAN_SURAHS,
   getSurahByNumber,
@@ -226,7 +227,10 @@ export default function LessonForm({ route, navigation }) {
   };
 
   const handleSubmit = async () => {
+    console.log('🚀 handleSubmit called - lessonType:', lessonType);
+
     if (!validateForm()) {
+      console.log('❌ Validation failed');
       Alert.alert('Validation Error', 'Please fill in all required fields');
       return;
     }
@@ -235,11 +239,23 @@ export default function LessonForm({ route, navigation }) {
       setSubmitting(true);
 
       const lessonData = {
-        date: new Date().toISOString().split('T')[0],
+        date: Timestamp.now(), // Use Firebase Timestamp for proper display in AllLessons
         type: lessonType,
         content: {},
         note: teacherNotes,
       };
+      console.log('📝 Submitting lesson:', { type: lessonType, studentId });
+
+      // Add homework if enabled (MUST be before type-specific saves!)
+      if (homeworkEnabled) {
+        lessonData.homework = {
+          assigned: true,
+          type: homeworkType,
+          details: homeworkDetails,
+          dueDate: homeworkDueDate,
+        };
+        console.log('📚 Homework added to lesson:', lessonData.homework);
+      }
 
       // Add type-specific content
       if (lessonType === 'Arabic') {
@@ -296,28 +312,69 @@ export default function LessonForm({ route, navigation }) {
           throw new Error('Failed to complete lesson save. If progress was updated, please verify and try again.');
         }
       } else {
+        // Quran lesson handling
+        console.log('🕌 Entering Quran lesson block');
+        console.log('Selected surah:', selectedSurah, 'From:', fromAyah, 'To:', toAyah, 'Status:', memorizationStatus);
+
         const surah = getSurahByNumber(selectedSurah);
+        console.log('📖 Surah found:', surah);
         lessonData.content.surah = surah.name;
         lessonData.content.surahNumber = surah.number;
         lessonData.content.fromAyah = parseInt(fromAyah);
         lessonData.content.toAyah = parseInt(toAyah);
         lessonData.content.memorization = memorizationStatus;
         lessonData.status = memorizationStatus;
-      }
 
-      // Add homework if enabled
-      if (homeworkEnabled) {
-        lessonData.homework = {
-          assigned: true,
-          type: homeworkType,
-          details: homeworkDetails,
-          dueDate: homeworkDueDate,
+        // Update quranProgress on student record (similar to Arabic)
+        const currentProgress = student?.quranProgress || {
+          currentSurah: 1,
+          currentAyah: 1,
+          completedSurahs: []
         };
-      }
 
-      // Submit to Firebase (for Quran lessons only - Arabic handles its own submission)
-      if (lessonType === 'Quran') {
-        await updateStudentLessons(studentId, lessonData);
+        // Update current position
+        const updatedProgress = {
+          ...currentProgress,
+          currentSurah: surah.number,
+          currentAyah: parseInt(toAyah)
+        };
+
+        // If surah is completed (memorized status and final ayah), add to completed list
+        if (memorizationStatus === 'memorized' && parseInt(toAyah) >= surah.ayahCount) {
+          if (!updatedProgress.completedSurahs) {
+            updatedProgress.completedSurahs = [];
+          }
+          // Add to completed if not already there
+          if (!updatedProgress.completedSurahs.includes(surah.number)) {
+            updatedProgress.completedSurahs.push(surah.number);
+          }
+
+          // Move to next surah
+          const nextSurah = getSurahByNumber(surah.number + 1);
+          if (nextSurah) {
+            updatedProgress.currentSurah = nextSurah.number;
+            updatedProgress.currentAyah = 1;
+          }
+        }
+
+        try {
+          console.log('💾 About to update quranProgress:', updatedProgress);
+
+          // Update student's quranProgress
+          await updateStudentRecord(studentId, {
+            quranProgress: updatedProgress
+          });
+
+          console.log('✅ QuranProgress updated in Firebase');
+
+          // Add lesson to history
+          await updateStudentLessons(studentId, lessonData);
+
+          console.log('✅ Lesson added to history');
+        } catch (error) {
+          console.error('Error saving Quran lesson:', error);
+          throw new Error('Failed to complete lesson save. Please try again.');
+        }
       }
 
       Alert.alert('Success', 'Lesson recorded successfully!', [
@@ -377,16 +434,46 @@ export default function LessonForm({ route, navigation }) {
       >
 
         {/* Student Info Card */}
-        <View style={[styles.studentCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-          <View style={[styles.avatarLarge, { backgroundColor: theme.secondaryGreen }]}>
-            <User size={26} color={theme.white} strokeWidth={2} />
+        <View
+          style={[
+            styles.studentCard,
+            {
+              backgroundColor: theme.card,
+              borderColor: theme.border,
+              ...theme.shadows.md,
+            }
+          ]}
+        >
+          <View style={[styles.avatarLarge, { backgroundColor: theme.primary + '15', borderColor: theme.primary + '30' }]}>
+            <User size={28} color={theme.primary} strokeWidth={2.5} />
           </View>
           <View style={styles.studentDetails}>
-            <Text style={[styles.studentName, { color: theme.primary }]}>{studentName}</Text>
+            <Text style={[styles.studentLabel, { color: theme.muted }]}>
+              STUDENT
+            </Text>
+            <Text style={[styles.studentName, { color: theme.primary }]}>
+              {student.firstName && student.lastName
+                ? `${student.firstName} ${student.lastName}`
+                : student.firstName || student.name || 'Unknown Student'
+              }
+            </Text>
             <View style={styles.studentMeta}>
-              <View style={[styles.typeBadge, { backgroundColor: lessonType === 'Arabic' ? theme.success + '20' : theme.secondaryGreen + '20' }]}>
-                <Award size={11} color={lessonType === 'Arabic' ? theme.success : theme.secondaryGreen} />
-                <Text style={[styles.typeBadgeText, { color: lessonType === 'Arabic' ? theme.success : theme.secondaryGreen }]}>
+              <View
+                style={[
+                  styles.typeBadge,
+                  {
+                    backgroundColor: lessonType === 'Arabic' ? theme.info + '15' : theme.secondaryGreen + '15',
+                    borderColor: lessonType === 'Arabic' ? theme.info + '30' : theme.secondaryGreen + '30',
+                  }
+                ]}
+              >
+                <Award size={12} color={lessonType === 'Arabic' ? theme.info : theme.secondaryGreen} strokeWidth={2} />
+                <Text
+                  style={[
+                    styles.typeBadgeText,
+                    { color: lessonType === 'Arabic' ? theme.info : theme.secondaryGreen }
+                  ]}
+                >
                   {student.studyType || 'Quran'}
                 </Text>
               </View>
@@ -424,110 +511,110 @@ export default function LessonForm({ route, navigation }) {
               </Text>
             </View>
 
-          {/* Arabic Section */}
-          {lessonType === 'Arabic' && (
-            <View style={styles.fieldGroup}>
-              <CustomPicker
-                label="Category"
-                value={selectedCategory}
-                options={ARABIC_CATEGORIES.map(c => ({ value: c.id, label: c.label }))}
-                onValueChange={(val) => {
-                  setSelectedCategory(val);
-                  if (student?.arabicProgress) {
-                    setArabicStatus(student.arabicProgress[val] || 'notStarted');
-                  }
-                }}
-                placeholder="Select Category"
-                error={errors.arabicCategory}
-              />
+            {/* Arabic Section */}
+            {lessonType === 'Arabic' && (
+              <View style={styles.fieldGroup}>
+                <CustomPicker
+                  label="Category"
+                  value={selectedCategory}
+                  options={ARABIC_CATEGORIES.map(c => ({ value: c.id, label: c.label }))}
+                  onValueChange={(val) => {
+                    setSelectedCategory(val);
+                    if (student?.arabicProgress) {
+                      setArabicStatus(student.arabicProgress[val] || 'notStarted');
+                    }
+                  }}
+                  placeholder="Select Category"
+                  error={errors.arabicCategory}
+                />
 
-              {selectedCategory && (
-                <View style={[styles.exampleCard, { backgroundColor: theme.secondaryGreen + '10', borderColor: theme.secondaryGreen + '30' }]}>
-                  {(() => {
-                    const cat = ARABIC_CATEGORIES.find(c => c.id === selectedCategory);
-                    if (!cat) return null;
-                    return (
-                      <>
-                        <Text style={[styles.arabicPreview, { color: theme.secondaryGreen }]}>
-                          {cat.examples[0].arabic}
-                        </Text>
-                        <Text style={[styles.transliteration, { color: theme.muted }]}>
-                          {cat.examples[0].transliteration}
-                        </Text>
-                      </>
-                    );
-                  })()}
-                </View>
-              )}
+                {selectedCategory && (
+                  <View style={[styles.exampleCard, { backgroundColor: theme.secondaryGreen + '10', borderColor: theme.secondaryGreen + '30' }]}>
+                    {(() => {
+                      const cat = ARABIC_CATEGORIES.find(c => c.id === selectedCategory);
+                      if (!cat) return null;
+                      return (
+                        <>
+                          <Text style={[styles.arabicPreview, { color: theme.secondaryGreen }]}>
+                            {cat.examples[0].arabic}
+                          </Text>
+                          <Text style={[styles.transliteration, { color: theme.muted }]}>
+                            {cat.examples[0].transliteration}
+                          </Text>
+                        </>
+                      );
+                    })()}
+                  </View>
+                )}
 
-              <CustomPicker
-                label="Progress Status"
-                value={arabicStatus}
-                options={PROGRESS_STATUSES}
-                onValueChange={setArabicStatus}
-                placeholder="Select Status"
-                error={errors.arabicStatus}
-              />
-            </View>
-          )}
-
-          {/* Quran Section */}
-          {lessonType === 'Quran' && (
-            <View style={styles.fieldGroup}>
-              <CustomPicker
-                label="Surah"
-                value={selectedSurah}
-                options={surahOptions}
-                onValueChange={setSelectedSurah}
-                placeholder="Select surah"
-                error={errors.surah}
-              />
-
-              <View style={styles.ayahRow}>
-                <View style={styles.ayahField}>
-                  <CustomInput
-                    label="From Ayah"
-                    value={fromAyah}
-                    onChangeText={setFromAyah}
-                    placeholder="1"
-                    keyboardType="number-pad"
-                    error={errors.fromAyah}
-                  />
-                </View>
-                <View style={styles.ayahDivider}>
-                  <View style={[styles.ayahConnector, { backgroundColor: theme.border }]} />
-                </View>
-                <View style={styles.ayahField}>
-                  <CustomInput
-                    label="To Ayah"
-                    value={toAyah}
-                    onChangeText={setToAyah}
-                    placeholder="7"
-                    keyboardType="number-pad"
-                    error={errors.toAyah}
-                  />
-                </View>
+                <CustomPicker
+                  label="Progress Status"
+                  value={arabicStatus}
+                  options={PROGRESS_STATUSES}
+                  onValueChange={setArabicStatus}
+                  placeholder="Select Status"
+                  error={errors.arabicStatus}
+                />
               </View>
+            )}
 
-              {errors.ayahRange && (
-                <View style={[styles.errorContainer, { backgroundColor: theme.error + '10', borderLeftColor: theme.error }]}>
-                  <AlertCircle size={14} color={theme.error} />
-                  <Text style={[styles.errorText, { color: theme.error }]}>
-                    {errors.ayahRange}
-                  </Text>
+            {/* Quran Section */}
+            {lessonType === 'Quran' && (
+              <View style={styles.fieldGroup}>
+                <CustomPicker
+                  label="Surah"
+                  value={selectedSurah}
+                  options={surahOptions}
+                  onValueChange={setSelectedSurah}
+                  placeholder="Select surah"
+                  error={errors.surah}
+                />
+
+                <View style={styles.ayahRow}>
+                  <View style={styles.ayahField}>
+                    <CustomInput
+                      label="From Ayah"
+                      value={fromAyah}
+                      onChangeText={setFromAyah}
+                      placeholder="1"
+                      keyboardType="number-pad"
+                      error={errors.fromAyah}
+                    />
+                  </View>
+                  <View style={styles.ayahDivider}>
+                    <View style={[styles.ayahConnector, { backgroundColor: theme.border }]} />
+                  </View>
+                  <View style={styles.ayahField}>
+                    <CustomInput
+                      label="To Ayah"
+                      value={toAyah}
+                      onChangeText={setToAyah}
+                      placeholder="7"
+                      keyboardType="number-pad"
+                      error={errors.toAyah}
+                    />
+                  </View>
                 </View>
-              )}
 
-              <CustomPicker
-                label="Memorization Status"
-                value={memorizationStatus}
-                options={QURAN_STATUSES}
-                onValueChange={setMemorizationStatus}
-                placeholder="Select status"
-                error={errors.memorizationStatus}
-              />
-            </View>
-          )}
+                {errors.ayahRange && (
+                  <View style={[styles.errorContainer, { backgroundColor: theme.error + '10', borderLeftColor: theme.error }]}>
+                    <AlertCircle size={14} color={theme.error} />
+                    <Text style={[styles.errorText, { color: theme.error }]}>
+                      {errors.ayahRange}
+                    </Text>
+                  </View>
+                )}
+
+                <CustomPicker
+                  label="Memorization Status"
+                  value={memorizationStatus}
+                  options={QURAN_STATUSES}
+                  onValueChange={setMemorizationStatus}
+                  placeholder="Select status"
+                  error={errors.memorizationStatus}
+                />
+              </View>
+            )}
           </View>
         </View>
 
@@ -561,48 +648,48 @@ export default function LessonForm({ route, navigation }) {
               <Text style={[styles.sectionTitle, { color: theme.primary }]}>Homework</Text>
             </View>
 
-          <CustomSwitch
-            label="Assign Homework"
-            value={homeworkEnabled}
-            onValueChange={setHomeworkEnabled}
-          />
+            <CustomSwitch
+              label="Assign Homework"
+              value={homeworkEnabled}
+              onValueChange={setHomeworkEnabled}
+            />
 
-          {homeworkEnabled && (
-            <View style={styles.homeworkFields}>
-              <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.info + '10', borderLeftColor: theme.info }]}>
-                <CheckCircle size={14} color={theme.info} />
-                <Text style={[styles.homeworkActiveText, { color: theme.info }]}>
-                  Homework is enabled for this lesson
-                </Text>
+            {homeworkEnabled && (
+              <View style={styles.homeworkFields}>
+                <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.info + '10', borderLeftColor: theme.info }]}>
+                  <CheckCircle size={14} color={theme.info} />
+                  <Text style={[styles.homeworkActiveText, { color: theme.info }]}>
+                    Homework is enabled for this lesson
+                  </Text>
+                </View>
+
+                <CustomPicker
+                  label="Homework Type"
+                  value={homeworkType}
+                  options={HOMEWORK_TYPES}
+                  onValueChange={setHomeworkType}
+                  placeholder="Select type"
+                  error={errors.homeworkType}
+                />
+
+                <CustomInput
+                  label="Assignment Details"
+                  value={homeworkDetails}
+                  onChangeText={setHomeworkDetails}
+                  placeholder="Describe what the student should practice..."
+                  multiline
+                  error={errors.homeworkDetails}
+                />
+
+                <CustomInput
+                  label="Due Date"
+                  value={homeworkDueDate}
+                  onChangeText={setHomeworkDueDate}
+                  placeholder="YYYY-MM-DD"
+                  error={errors.homeworkDueDate}
+                />
               </View>
-
-              <CustomPicker
-                label="Homework Type"
-                value={homeworkType}
-                options={HOMEWORK_TYPES}
-                onValueChange={setHomeworkType}
-                placeholder="Select type"
-                error={errors.homeworkType}
-              />
-
-              <CustomInput
-                label="Assignment Details"
-                value={homeworkDetails}
-                onChangeText={setHomeworkDetails}
-                placeholder="Describe what the student should practice..."
-                multiline
-                error={errors.homeworkDetails}
-              />
-
-              <CustomInput
-                label="Due Date"
-                value={homeworkDueDate}
-                onChangeText={setHomeworkDueDate}
-                placeholder="YYYY-MM-DD"
-                error={errors.homeworkDueDate}
-              />
-            </View>
-          )}
+            )}
           </View>
         </View>
 
@@ -679,26 +766,35 @@ const styles = StyleSheet.create({
   studentCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
+    padding: 20,
     borderRadius: 16,
+    borderWidth: 1,
     marginBottom: 20,
   },
   avatarLarge: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 2,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 14,
+    marginRight: 16,
   },
   studentDetails: {
     flex: 1,
   },
-  studentName: {
-    fontSize: 18,
-    fontWeight: '700',
+  studentLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
     marginBottom: 6,
-    letterSpacing: 0.2,
+  },
+  studentName: {
+    fontSize: 22,
+    fontWeight: '700',
+    marginBottom: 8,
+    letterSpacing: -0.3,
   },
   studentMeta: {
     flexDirection: 'row',
@@ -710,12 +806,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
     gap: 5,
   },
   typeBadgeText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     letterSpacing: 0.3,
   },

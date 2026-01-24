@@ -1,6 +1,6 @@
 # Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
-firebase.js
-firebase/classes.js
+# Firebase admin/service account files only (NOT the app's firebase.js config)
+**/serviceAccountKey*.json
 # dependencies
 node_modules/
 

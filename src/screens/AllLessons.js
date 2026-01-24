@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { UserContext } from '../context/UserContext';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import {
   ChevronLeft,
@@ -22,6 +23,7 @@ import {
   TrendingUp,
   Check,
   X,
+  XCircle,
   BookOpen,
 } from 'lucide-react-native';
 import { getStudentById, updateSpecificLesson } from '../services/firebase';
@@ -30,6 +32,8 @@ import { formatLessonForDisplay } from '../utils/quranData';
 
 export default function AllLessons() {
   const { theme } = useTheme();
+  const { user } = useContext(UserContext);
+  const isParent = user?.type === 'parent';
   const navigation = useNavigation();
   const route = useRoute();
   const { studentId } = route.params;
@@ -95,38 +99,54 @@ export default function AllLessons() {
     setGroupedLessons(grouped);
   };
 
-  const getStatusIcon = (status) => {
+  const getStatusIcon = (lesson) => {
+    // Check homework status first
+    if (lesson.homework) {
+      if (lesson.homework.status === 'completed') {
+        return <CheckCircle size={18} color={theme.success} strokeWidth={2.5} />;
+      }
+      // Pending homework
+      return <Clock size={18} color={theme.info} strokeWidth={2.5} />;
+    }
+
+    // Then check lesson memorization status (Quran lessons)
+    const status = lesson.content?.memorization || lesson.status || 'unknown';
     switch (status) {
-      case 'completed':
-        return <CheckCircle size={18} color={theme.success} />;
-      case 'inProgress':
-      case 'in_progress':
-        return <Clock size={18} color={theme.warning} />;
-      case 'needsHelp':
-      case 'needs_help':
-        return <AlertCircle size={18} color={theme.error} />;
+      case 'passed':
+        return <CheckCircle size={18} color={theme.success} strokeWidth={2.5} />;
+      case 'not passed':
+        return <XCircle size={18} color={theme.error} strokeWidth={2.5} />;
+      case 'needs help':
+        return <AlertCircle size={18} color={theme.warning} strokeWidth={2.5} />;
+      case 'homework':
+        return <Clock size={18} color={theme.info} strokeWidth={2.5} />;
       default:
-        return <TrendingUp size={18} color={theme.info} />;
+        return <BookOpen size={18} color={theme.muted} strokeWidth={2} />;
     }
   };
 
-  const getStatusColorForLesson = (status) => {
-    if (!status) return theme.muted;
+  const getStatusColorForLesson = (lesson) => {
+    // Check homework status first (matches getStatusIcon logic)
+    if (lesson.homework) {
+      if (lesson.homework.status === 'completed') {
+        return theme.success; // Green for completed
+      }
+      return theme.info; // Blue for pending homework
+    }
 
+    // Then check lesson memorization status
+    const status = lesson.content?.memorization || lesson.status || 'unknown';
     switch (status) {
-      case 'completed':
-        return theme.success;
-      case 'inProgress':
-      case 'in_progress':
-        return theme.warning;
-      case 'needsHelp':
-      case 'needs_help':
-        return theme.error;
-      case 'notStarted':
-      case 'not_started':
-        return theme.muted;
+      case 'passed':
+        return theme.success; // Green
+      case 'not passed':
+        return theme.error; // Red
+      case 'needs help':
+        return theme.warning; // Orange
+      case 'homework':
+        return theme.info; // Blue
       default:
-        return theme.info;
+        return theme.muted; // Gray
     }
   };
 
@@ -147,12 +167,10 @@ export default function AllLessons() {
 
   const updateHomeworkStatus = async (lessonIndex, status) => {
     try {
-      console.log('Updating homework status for lesson', lessonIndex, 'to', status);
 
       const lessonToUpdate = student.lessons[lessonIndex];
 
       if (!lessonToUpdate || !lessonToUpdate.homework) {
-        console.log('No lesson or homework found');
         return;
       }
 
@@ -162,7 +180,7 @@ export default function AllLessons() {
       // Optimistically update local state immediately
       const updatedLessons = student.lessons.map((lesson, idx) => {
         if (idx === lessonIndex) {
-          return {
+          const updatedLesson = {
             ...lesson,
             homework: {
               ...lesson.homework,
@@ -170,6 +188,16 @@ export default function AllLessons() {
               ...(status === 'completed' && { completedAt: new Date().toISOString() })
             }
           };
+
+          // ✨ NEW: Also update content.memorization when homework is completed
+          if (status === 'completed' && lesson.type === 'Quran' && lesson.content) {
+            updatedLesson.content = {
+              ...lesson.content,
+              memorization: 'passed' // Mark as passed when homework completed
+            };
+          }
+
+          return updatedLesson;
         }
         return lesson;
       });
@@ -193,9 +221,16 @@ export default function AllLessons() {
         }
       };
 
+      // ✨ NEW: Also update lesson content when homework is completed
+      if (status === 'completed' && lessonToUpdate.type === 'Quran' && lessonToUpdate.content) {
+        updates.content = {
+          ...lessonToUpdate.content,
+          memorization: 'passed' // This makes the lesson card show "passed" after homework completion
+        };
+      }
+
       // Save to Firebase in background
       await updateSpecificLesson(studentId, lessonToUpdate, updates);
-      console.log('Lesson saved to Firebase');
 
       // Clear updating state after short delay (animation complete)
       setTimeout(() => {
@@ -318,36 +353,39 @@ export default function AllLessons() {
           </Text>
         )}
 
-        <View style={styles.homeworkActions}>
-          <Text style={[styles.homeworkActionsLabel, { color: theme.muted }]}>
-            Mark as:
-          </Text>
-          <View style={styles.homeworkButtons}>
-            <TouchableOpacity
-              style={[styles.homeworkButton, { backgroundColor: theme.success + '20', borderColor: theme.success }]}
-              onPress={() => updateHomeworkStatus(index, 'completed')}
-              activeOpacity={0.7}
-              disabled={isUpdating}
-            >
-              <CheckCircle size={14} color={theme.success} strokeWidth={2.5} />
-              <Text style={[styles.homeworkButtonText, { color: theme.success }]}>
-                Passed
-              </Text>
-            </TouchableOpacity>
+        {/* Only show action buttons for teachers/admins, not parents */}
+        {!isParent && (
+          <View style={styles.homeworkActions}>
+            <Text style={[styles.homeworkActionsLabel, { color: theme.muted }]}>
+              Mark as:
+            </Text>
+            <View style={styles.homeworkButtons}>
+              <TouchableOpacity
+                style={[styles.homeworkButton, { backgroundColor: theme.success + '20', borderColor: theme.success }]}
+                onPress={() => updateHomeworkStatus(index, 'completed')}
+                activeOpacity={0.7}
+                disabled={isUpdating}
+              >
+                <CheckCircle size={14} color={theme.success} strokeWidth={2.5} />
+                <Text style={[styles.homeworkButtonText, { color: theme.success }]}>
+                  Passed
+                </Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.homeworkButton, { backgroundColor: theme.error + '20', borderColor: theme.error }]}
-              onPress={() => updateHomeworkStatus(index, 'needs_help')}
-              activeOpacity={0.7}
-              disabled={isUpdating}
-            >
-              <AlertCircle size={14} color={theme.error} strokeWidth={2.5} />
-              <Text style={[styles.homeworkButtonText, { color: theme.error }]}>
-                Needs Help
-              </Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.homeworkButton, { backgroundColor: theme.error + '20', borderColor: theme.error }]}
+                onPress={() => updateHomeworkStatus(index, 'needs_help')}
+                activeOpacity={0.7}
+                disabled={isUpdating}
+              >
+                <AlertCircle size={14} color={theme.error} strokeWidth={2.5} />
+                <Text style={[styles.homeworkButtonText, { color: theme.error }]}>
+                  Needs Help
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        )}
       </Animated.View>
     );
   };
@@ -355,14 +393,6 @@ export default function AllLessons() {
   const LessonCard = ({ lesson, index }) => {
     const lessonColor = lesson.type === 'Quran' ? theme.secondaryGreen : theme.info;
     const date = lesson.date?.seconds;
-
-    // Debug logging
-    console.log('Lesson', index, ':', {
-      hasHomework: !!lesson.homework,
-      homeworkAssigned: lesson.homework?.assigned,
-      homeworkStatus: lesson.homework?.status,
-      fullHomework: lesson.homework
-    });
 
     return (
       <View
@@ -410,11 +440,11 @@ export default function AllLessons() {
 
           {lesson.status && (
             <View style={styles.statusBadge}>
-              {getStatusIcon(lesson.status)}
+              {getStatusIcon(lesson)}
               <Text
                 style={[
                   styles.statusText,
-                  { color: getStatusColorForLesson(lesson.status) },
+                  { color: getStatusColorForLesson(lesson) },
                 ]}
               >
                 {formatStatusLabel(lesson.status)}

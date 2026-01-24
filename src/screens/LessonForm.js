@@ -9,12 +9,14 @@ import {
   Alert,
   Platform,
 } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { CustomSwitch } from '../components/form/CustomSwitch';
+import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { User, BookOpen, AlertCircle, CheckCircle, ChevronLeft, Check, FileText, Calendar, ClipboardList, Award, TrendingUp } from 'lucide-react-native';
 import { getStudentById, updateStudentLessons, updateStudentRecord } from '../services/firebase';
 import { Timestamp } from 'firebase/firestore';
@@ -34,6 +36,7 @@ import {
   TAJWEED_RULES,
   getStatusLabel,
   getStatusColor,
+  hasCompletedAllArabicCategories,
 } from '../utils/arabicData';
 
 const QURAN_STATUSES = [
@@ -86,6 +89,9 @@ export default function LessonForm({ route, navigation }) {
   // Validation and submission
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  // Date picker state
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(new Date());
 
   // Load student data
   useEffect(() => {
@@ -129,9 +135,15 @@ export default function LessonForm({ route, navigation }) {
 
     // Normalize content to handle both old string and new object format
     const content = normalizeLessonContent(previousLesson.content, previousLesson.type);
-    const { surahNumber, toAyah, memorization } = content;
+    let { surahNumber, toAyah, memorization } = content;
+    const { fromAyah } = content;
 
-    // If previous lesson was passed, continue to next ayah
+    // ✨ NEW: Check if homework was completed - treat as passed for continuation
+    if (memorization === 'homework' && previousLesson.homework?.status === 'completed') {
+      memorization = 'passed';
+    }
+
+    // If previous lesson was passed (including completed homework), continue to next ayah
     if (memorization === 'passed' && surahNumber && toAyah) {
       const next = getNextAyah(surahNumber, toAyah);
       if (next) {
@@ -144,9 +156,15 @@ export default function LessonForm({ route, navigation }) {
     } else if (memorization === 'needs help' && surahNumber && toAyah) {
       // Repeat same range if needs help
       setSelectedSurah(surahNumber);
-      setFromAyah((content.fromAyah || 1).toString());
+      setFromAyah((fromAyah || 1).toString());
       setToAyah(toAyah.toString());
       setMemorizationStatus('needs help');
+    } else if (memorization === 'homework' && surahNumber && toAyah) {
+      // ✨ NEW: For pending homework, keep same range so teacher can easily assign same content
+      setSelectedSurah(surahNumber);
+      setFromAyah((fromAyah || 1).toString());
+      setToAyah(toAyah.toString());
+      setMemorizationStatus('homework'); // Pre-select homework status
     }
   };
 
@@ -227,10 +245,8 @@ export default function LessonForm({ route, navigation }) {
   };
 
   const handleSubmit = async () => {
-    console.log('🚀 handleSubmit called - lessonType:', lessonType);
 
     if (!validateForm()) {
-      console.log('❌ Validation failed');
       Alert.alert('Validation Error', 'Please fill in all required fields');
       return;
     }
@@ -244,7 +260,6 @@ export default function LessonForm({ route, navigation }) {
         content: {},
         note: teacherNotes,
       };
-      console.log('📝 Submitting lesson:', { type: lessonType, studentId });
 
       // Add homework if enabled (MUST be before type-specific saves!)
       if (homeworkEnabled) {
@@ -254,7 +269,6 @@ export default function LessonForm({ route, navigation }) {
           details: homeworkDetails,
           dueDate: homeworkDueDate,
         };
-        console.log('📚 Homework added to lesson:', lessonData.homework);
       }
 
       // Add type-specific content
@@ -306,6 +320,31 @@ export default function LessonForm({ route, navigation }) {
 
           // Add lesson to history - if this fails, progress was still updated
           await updateStudentLessons(studentId, lessonData);
+
+          // ✨ NEW: Check if student has completed ALL Arabic categories
+          if (student.studyType === 'Arabic' && hasCompletedAllArabicCategories(updatedProgress)) {
+
+            // Auto-convert to Quran student
+            await updateStudentRecord(studentId, {
+              studyType: 'Quran',
+              hasCompletedArabic: true,
+              updatedAt: new Date().toISOString()
+            });
+
+            // Show celebration alert
+            Alert.alert(
+              '🎉 Arabic Program Complete!',
+              `${student.firstName || 'Student'} has completed all Arabic lessons and is now a Quran student!`,
+              [
+                {
+                  text: 'Amazing!',
+                  style: 'default',
+                  onPress: () => navigation.goBack()
+                }
+              ]
+            );
+            return; // Exit early since we already navigated back
+          }
         } catch (error) {
           console.error('Error saving Arabic lesson:', error);
           // Provide specific error message about the double-operation scenario
@@ -313,11 +352,8 @@ export default function LessonForm({ route, navigation }) {
         }
       } else {
         // Quran lesson handling
-        console.log('🕌 Entering Quran lesson block');
-        console.log('Selected surah:', selectedSurah, 'From:', fromAyah, 'To:', toAyah, 'Status:', memorizationStatus);
 
         const surah = getSurahByNumber(selectedSurah);
-        console.log('📖 Surah found:', surah);
         lessonData.content.surah = surah.name;
         lessonData.content.surahNumber = surah.number;
         lessonData.content.fromAyah = parseInt(fromAyah);
@@ -358,19 +394,16 @@ export default function LessonForm({ route, navigation }) {
         }
 
         try {
-          console.log('💾 About to update quranProgress:', updatedProgress);
 
           // Update student's quranProgress
           await updateStudentRecord(studentId, {
             quranProgress: updatedProgress
           });
 
-          console.log('✅ QuranProgress updated in Firebase');
 
           // Add lesson to history
           await updateStudentLessons(studentId, lessonData);
 
-          console.log('✅ Lesson added to history');
         } catch (error) {
           console.error('Error saving Quran lesson:', error);
           throw new Error('Failed to complete lesson save. Please try again.');
@@ -579,6 +612,7 @@ export default function LessonForm({ route, navigation }) {
                       placeholder="1"
                       keyboardType="number-pad"
                       error={errors.fromAyah}
+                      inputAccessoryViewID="done_accessory"
                     />
                   </View>
                   <View style={styles.ayahDivider}>
@@ -592,6 +626,7 @@ export default function LessonForm({ route, navigation }) {
                       placeholder="7"
                       keyboardType="number-pad"
                       error={errors.toAyah}
+                      inputAccessoryViewID="done_accessory"
                     />
                   </View>
                 </View>
@@ -633,6 +668,7 @@ export default function LessonForm({ route, navigation }) {
               onChangeText={setTeacherNotes}
               placeholder="Add observations, feedback, or comments..."
               multiline
+              inputAccessoryViewID="done_accessory"
             />
           </View>
         </View>
@@ -679,15 +715,49 @@ export default function LessonForm({ route, navigation }) {
                   placeholder="Describe what the student should practice..."
                   multiline
                   error={errors.homeworkDetails}
+                  inputAccessoryViewID="done_accessory"
                 />
 
-                <CustomInput
-                  label="Due Date"
-                  value={homeworkDueDate}
-                  onChangeText={setHomeworkDueDate}
-                  placeholder="YYYY-MM-DD"
-                  error={errors.homeworkDueDate}
-                />
+                {/* Date Picker Field */}
+                <View style={styles.datePickerContainer}>
+                  <Text style={[styles.label, { color: theme.primary }]}>Due Date *</Text>
+                  <TouchableOpacity
+                    style={[styles.datePickerButton, {
+                      backgroundColor: theme.card,
+                      borderColor: errors.homeworkDueDate ? theme.error : theme.border,
+                    }]}
+                    onPress={() => setShowDatePicker(true)}
+                  >
+                    <Calendar size={20} color={theme.primary} />
+                    <Text style={[styles.datePickerText, { color: homeworkDueDate ? theme.primary : theme.muted }]}>
+                      {homeworkDueDate || 'Select due date'}
+                    </Text>
+                  </TouchableOpacity>
+                  {errors.homeworkDueDate && (
+                    <Text style={[styles.errorText, { color: theme.error }]}>
+                      {errors.homeworkDueDate}
+                    </Text>
+                  )}
+                </View>
+
+                {/* Date Picker Modal */}
+                {showDatePicker && (
+                  <DateTimePicker
+                    value={selectedDate}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    onChange={(event, date) => {
+                      setShowDatePicker(Platform.OS === 'ios');
+                      if (date) {
+                        setSelectedDate(date);
+                        // Format as YYYY-MM-DD
+                        const formatted = date.toISOString().split('T')[0];
+                        setHomeworkDueDate(formatted);
+                      }
+                    }}
+                    minimumDate={new Date()} // Can't select past dates
+                  />
+                )}
               </View>
             )}
           </View>
@@ -714,6 +784,8 @@ export default function LessonForm({ route, navigation }) {
           )}
         </TouchableOpacity>
       </ScrollView>
+
+      <KeyboardDoneButton />
     </SafeAreaView>
   );
 }
@@ -942,6 +1014,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     flex: 1,
+  },
+  // Date Picker
+  datePickerContainer: {
+    marginBottom: 16,
+  },
+  datePickerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 12,
+    marginTop: 8,
+  },
+  datePickerText: {
+    fontSize: 15,
+    fontWeight: '500',
+    flex: 1,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 4,
   },
   // Complete Button
   completeButton: {

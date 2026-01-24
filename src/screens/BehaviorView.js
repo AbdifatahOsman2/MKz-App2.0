@@ -33,13 +33,49 @@ import { getStudentById, updateStudentRecord } from '../services/firebase';
 import { collection, query, where, getDocs, addDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
 
-// Predefined behavior categories with point deductions
+// Predefined behavior categories organized by severity level
 const BEHAVIOR_CATEGORIES = [
-  { id: 'disruptive', label: 'Disruptive Behavior', points: 10 },
-  { id: 'disrespectful', label: 'Disrespectful', points: 15 },
-  { id: 'incomplete_work', label: 'Incomplete Work', points: 5 },
-  { id: 'tardiness', label: 'Tardiness', points: 5 },
-  { id: 'other', label: 'Other', points: 0 },
+  {
+    level: 'major',
+    icon: '🚨',
+    label: 'Major Offense',
+    color: '#DC2626', // red
+    behaviors: [
+      { id: 'fighting', label: 'Fighting', maxPoints: 25 },
+      { id: 'disrespecting_teacher', label: 'Disrespecting Teacher', maxPoints: 20 },
+      { id: 'bad_language', label: 'Bad Language', maxPoints: 20 },
+    ]
+  },
+  {
+    level: 'moderate',
+    icon: '⚠️',
+    label: 'Moderate Offense',
+    color: '#F59E0B', // orange
+    behaviors: [
+      { id: 'using_phone', label: 'Using Phone', maxPoints: 10 },
+      { id: 'talking', label: 'Conversations/Talking', maxPoints: 10 },
+      { id: 'incomplete_homework', label: 'Incomplete Homework', maxPoints: 10 },
+      { id: 'unexcused_absent', label: 'Absent (Unexcused)', maxPoints: 10 },
+    ]
+  },
+  {
+    level: 'minor',
+    icon: '🔸',
+    label: 'Minor Offense',
+    color: '#3B82F6', // blue
+    behaviors: [
+      { id: 'no_book', label: 'No Kitaab/Book', maxPoints: 5 },
+    ]
+  },
+  {
+    level: 'custom',
+    icon: '✏️',
+    label: 'Custom',
+    color: '#6B7280', // gray
+    behaviors: [
+      { id: 'other', label: 'Other', maxPoints: 25 },
+    ]
+  }
 ];
 
 export default function BehaviorView() {
@@ -56,7 +92,9 @@ export default function BehaviorView() {
 
   // Form state
   const [modalVisible, setModalVisible] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState(null);
+  const [selectedLevel, setSelectedLevel] = useState(null); // major, moderate, minor, custom
+  const [selectedBehavior, setSelectedBehavior] = useState(null);
+  const [maxPoints, setMaxPoints] = useState(25);
   const [pointsToDeduct, setPointsToDeduct] = useState('');
   const [incidentDescription, setIncidentDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -72,10 +110,29 @@ export default function BehaviorView() {
     }
   }, [allIncidents]);
 
+  const checkAndResetMonthlyScore = async (studentData) => {
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    if (studentData.behaviorMonth !== currentMonth) {
+      await updateStudentRecord(studentData.id, {
+        behaviorScore: 100,
+        behaviorMonth: currentMonth,
+        behaviorStatus: 'excellent'
+      });
+      return { ...studentData, behaviorScore: 100, behaviorMonth: currentMonth, behaviorStatus: 'excellent' };
+    }
+
+    return studentData;
+  };
+
   const loadStudentAndIncidents = async () => {
     try {
       setLoading(true);
-      const studentData = await getStudentById(studentId);
+      let studentData = await getStudentById(studentId);
+
+      // Check and reset monthly score if needed
+      studentData = await checkAndResetMonthlyScore(studentData);
       setStudent(studentData);
 
       // Fetch all incidents for this student
@@ -130,9 +187,30 @@ export default function BehaviorView() {
     setGroupedIncidents(grouped);
   };
 
-  const handleCategorySelect = (category) => {
-    setSelectedCategory(category.id);
-    setPointsToDeduct(category.points.toString());
+  const handleLevelSelect = (category) => {
+    setSelectedLevel(category.level);
+    setSelectedBehavior(null);
+    setPointsToDeduct('');
+  };
+
+  const handleBehaviorSelect = (behavior) => {
+    setSelectedBehavior(behavior.id);
+    setMaxPoints(behavior.maxPoints);
+    setPointsToDeduct(behavior.maxPoints.toString());
+  };
+
+  const incrementPoints = () => {
+    const current = parseInt(pointsToDeduct) || 0;
+    if (current < maxPoints) {
+      setPointsToDeduct((current + 1).toString());
+    }
+  };
+
+  const decrementPoints = () => {
+    const current = parseInt(pointsToDeduct) || 0;
+    if (current > 1) {
+      setPointsToDeduct((current - 1).toString());
+    }
   };
 
   const handleOpenModal = () => {
@@ -141,20 +219,28 @@ export default function BehaviorView() {
 
   const handleCloseModal = () => {
     setModalVisible(false);
-    // Reset form
-    setSelectedCategory(null);
+    setSelectedLevel(null);
+    setSelectedBehavior(null);
     setPointsToDeduct('');
     setIncidentDescription('');
   };
 
   const handleSubmitIncident = async () => {
-    // Validation
-    if (!selectedCategory) {
-      Alert.alert('Error', 'Please select a behavior category');
+    if (!selectedLevel) {
+      Alert.alert('Error', 'Please select a severity level');
+      return;
+    }
+    if (!selectedBehavior) {
+      Alert.alert('Error', 'Please select a specific behavior');
       return;
     }
     if (!pointsToDeduct || parseInt(pointsToDeduct) <= 0) {
       Alert.alert('Error', 'Please enter valid points to deduct');
+      return;
+    }
+    const points = parseInt(pointsToDeduct);
+    if (points > maxPoints) {
+      Alert.alert('Error', `Points cannot exceed ${maxPoints} for this behavior`);
       return;
     }
     if (!incidentDescription.trim()) {
@@ -165,17 +251,19 @@ export default function BehaviorView() {
     try {
       setSubmitting(true);
 
-      const points = parseInt(pointsToDeduct);
-      const category = BEHAVIOR_CATEGORIES.find(c => c.id === selectedCategory);
+      const category = BEHAVIOR_CATEGORIES.find(c => c.level === selectedLevel);
+      const behavior = category?.behaviors.find(b => b.id === selectedBehavior);
       const now = new Date();
       const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-      // Create incident document
       const incidentData = {
         studentId,
-        category: selectedCategory,
-        categoryLabel: category?.label || selectedCategory,
+        level: selectedLevel,
+        levelLabel: category?.label || selectedLevel,
+        behaviorId: selectedBehavior,
+        behaviorLabel: behavior?.label || selectedBehavior,
         pointsDeducted: points,
+        maxPoints: behavior?.maxPoints || points,
         description: incidentDescription.trim(),
         createdAt: now.toISOString(),
         month: monthKey,
@@ -184,10 +272,8 @@ export default function BehaviorView() {
 
       await addDoc(collection(db, 'behaviorIncidents'), incidentData);
 
-      // Update student's behavior score
       const newScore = Math.max(0, (student.behaviorScore || 100) - points);
 
-      // Determine status based on score
       let newStatus = 'excellent';
       if (newScore < 50) newStatus = 'suspended';
       else if (newScore < 70) newStatus = 'needs_improvement';
@@ -198,10 +284,8 @@ export default function BehaviorView() {
         behaviorStatus: newStatus,
       });
 
-      // Reload data
       await loadStudentAndIncidents();
 
-      // Close modal and show success
       handleCloseModal();
       Alert.alert('Success', 'Behavior incident recorded successfully');
     } catch (error) {
@@ -391,14 +475,16 @@ export default function BehaviorView() {
         <ChevronLeft size={28} color={theme.primary} strokeWidth={2} />
       </TouchableOpacity>
 
-      {/* Floating Plus Button */}
-      <TouchableOpacity
-        style={[styles.floatingPlusButton, { backgroundColor: theme.secondaryGreen }]}
-        onPress={handleOpenModal}
-        activeOpacity={0.8}
-      >
-        <Plus size={26} color={theme.white} strokeWidth={2.5} />
-      </TouchableOpacity>
+      {/* Floating Plus Button - only for teachers/admins */}
+      {user?.type !== 'parent' && (
+        <TouchableOpacity
+          style={[styles.floatingPlusButton, { backgroundColor: theme.secondaryGreen }]}
+          onPress={handleOpenModal}
+          activeOpacity={0.8}
+        >
+          <Plus size={26} color={theme.white} strokeWidth={2.5} />
+        </TouchableOpacity>
+      )}
 
       {/* Behavior List */}
       <ScrollView
@@ -517,99 +603,163 @@ export default function BehaviorView() {
             </View>
 
             <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
-              {/* Category Selection */}
+              {/* Severity Level Selection */}
               <Text style={[styles.fieldLabel, { color: theme.muted }]}>
-                BEHAVIOR CATEGORY
+                SEVERITY LEVEL *
               </Text>
-              <View style={styles.categoriesGrid}>
+              <View style={styles.levelsGrid}>
                 {BEHAVIOR_CATEGORIES.map((category) => (
                   <TouchableOpacity
-                    key={category.id}
+                    key={category.level}
                     style={[
-                      styles.categoryOption,
+                      styles.levelOption,
                       {
-                        backgroundColor: selectedCategory === category.id
-                          ? theme.secondaryGreen + '15'
+                        backgroundColor: selectedLevel === category.level
+                          ? category.color + '15'
                           : theme.background,
-                        borderColor: selectedCategory === category.id
-                          ? theme.secondaryGreen
+                        borderColor: selectedLevel === category.level
+                          ? category.color
                           : theme.border,
                       },
                     ]}
-                    onPress={() => handleCategorySelect(category)}
+                    onPress={() => handleLevelSelect(category)}
                   >
+                    <Text style={styles.levelIcon}>{category.icon}</Text>
                     <Text
                       style={[
-                        styles.categoryOptionText,
+                        styles.levelLabel,
                         {
-                          color: selectedCategory === category.id
-                            ? theme.secondaryGreen
+                          color: selectedLevel === category.level
+                            ? category.color
                             : theme.primary,
                         },
                       ]}
                     >
                       {category.label}
                     </Text>
-                    {category.points > 0 && (
-                      <Text
-                        style={[
-                          styles.categoryPoints,
-                          {
-                            color: selectedCategory === category.id
-                              ? theme.error
-                              : theme.muted,
-                          },
-                        ]}
-                      >
-                        -{category.points} pts
-                      </Text>
-                    )}
                   </TouchableOpacity>
                 ))}
               </View>
 
-              {/* Points to Deduct */}
-              <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
-                POINTS TO DEDUCT
-              </Text>
-              <TextInput
-                style={[
-                  styles.pointsInput,
-                  {
-                    backgroundColor: theme.background,
-                    borderColor: theme.border,
-                    color: theme.primary,
-                  },
-                ]}
-                value={pointsToDeduct}
-                onChangeText={setPointsToDeduct}
-                keyboardType="number-pad"
-                placeholder="Enter points"
-                placeholderTextColor={theme.muted}
-                editable={selectedCategory === 'other'}
-              />
+              {/* Behavior Selection */}
+              {selectedLevel && (
+                <>
+                  <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
+                    BEHAVIOR *
+                  </Text>
+                  <View style={styles.behaviorsContainer}>
+                    {BEHAVIOR_CATEGORIES.find(c => c.level === selectedLevel)?.behaviors.map((behavior) => (
+                      <TouchableOpacity
+                        key={behavior.id}
+                        style={[
+                          styles.behaviorOption,
+                          {
+                            backgroundColor: selectedBehavior === behavior.id
+                              ? theme.secondaryGreen + '15'
+                              : theme.background,
+                            borderColor: selectedBehavior === behavior.id
+                              ? theme.secondaryGreen
+                              : theme.border,
+                          },
+                        ]}
+                        onPress={() => handleBehaviorSelect(behavior)}
+                      >
+                        <Text
+                          style={[
+                            styles.behaviorLabel,
+                            {
+                              color: selectedBehavior === behavior.id
+                                ? theme.secondaryGreen
+                                : theme.primary,
+                            },
+                          ]}
+                        >
+                          {behavior.label}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.behaviorPoints,
+                            {
+                              color: selectedBehavior === behavior.id
+                                ? theme.error
+                                : theme.muted,
+                            },
+                          ]}
+                        >
+                          -{behavior.maxPoints} max
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
+
+              {/* Points to Deduct with +/- buttons */}
+              {selectedBehavior && (
+                <>
+                  <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
+                    POINTS TO DEDUCT *
+                  </Text>
+                  <View style={styles.pointsContainer}>
+                    <TouchableOpacity
+                      style={[styles.pointsButton, { backgroundColor: theme.background, borderColor: theme.border }]}
+                      onPress={decrementPoints}
+                    >
+                      <Text style={[styles.pointsButtonText, { color: theme.primary }]}>−</Text>
+                    </TouchableOpacity>
+                    <TextInput
+                      style={[
+                        styles.pointsInput,
+                        {
+                          backgroundColor: theme.background,
+                          borderColor: theme.border,
+                          color: theme.primary,
+                        },
+                      ]}
+                      value={pointsToDeduct}
+                      onChangeText={setPointsToDeduct}
+                      keyboardType="number-pad"
+                      placeholder="0"
+                      placeholderTextColor={theme.muted}
+                    />
+                    <TouchableOpacity
+                      style={[styles.pointsButton, { backgroundColor: theme.background, borderColor: theme.border }]}
+                      onPress={incrementPoints}
+                    >
+                      <Text style={[styles.pointsButtonText, { color: theme.primary }]}>+</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={[styles.maxPointsHint, { color: theme.muted }]}>
+                    Max: {maxPoints} points
+                  </Text>
+                </>
+              )}
 
               {/* Description */}
-              <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
-                DESCRIPTION
-              </Text>
-              <TextInput
-                style={[
-                  styles.descriptionInput,
-                  {
-                    backgroundColor: theme.background,
-                    borderColor: theme.border,
-                    color: theme.primary,
-                  },
-                ]}
-                value={incidentDescription}
-                onChangeText={setIncidentDescription}
-                multiline
-                numberOfLines={4}
-                placeholder="Describe what happened..."
-                placeholderTextColor={theme.muted}
-                textAlignVertical="top"
-              />
+              {selectedBehavior && (
+                <>
+                  <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
+                    DESCRIPTION *
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.descriptionInput,
+                      {
+                        backgroundColor: theme.background,
+                        borderColor: theme.border,
+                        color: theme.primary,
+                      },
+                    ]}
+                    value={incidentDescription}
+                    onChangeText={setIncidentDescription}
+                    multiline
+                    numberOfLines={4}
+                    placeholder="Describe what happened..."
+                    placeholderTextColor={theme.muted}
+                    textAlignVertical="top"
+                  />
+                </>
+              )}
             </ScrollView>
 
             {/* Modal Footer */}
@@ -893,10 +1043,28 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginBottom: 10,
   },
-  categoriesGrid: {
+  levelsGrid: {
     gap: 10,
   },
-  categoryOption: {
+  levelOption: {
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 2,
+    gap: 8,
+  },
+  levelIcon: {
+    fontSize: 24,
+  },
+  levelLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  behaviorsContainer: {
+    gap: 10,
+  },
+  behaviorOption: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -904,23 +1072,47 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 2,
   },
-  categoryOptionText: {
+  behaviorLabel: {
     fontSize: 15,
     fontWeight: '600',
     flex: 1,
   },
-  categoryPoints: {
+  behaviorPoints: {
     fontSize: 13,
     fontWeight: '700',
     marginLeft: 12,
   },
+  pointsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  pointsButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pointsButtonText: {
+    fontSize: 24,
+    fontWeight: '600',
+  },
   pointsInput: {
+    flex: 1,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '600',
+    textAlign: 'center',
+  },
+  maxPointsHint: {
+    fontSize: 13,
+    fontWeight: '500',
+    marginTop: 6,
   },
   descriptionInput: {
     borderWidth: 1,

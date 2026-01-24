@@ -62,7 +62,6 @@ export const UserProvider = ({ children }) => {
               setUser(parsed);
             } else {
               // Cache expired, remove it
-              console.log('[UserContext] Cached user expired, removing');
               await storage.removeItem(USER_STORAGE_KEY);
             }
           } catch (parseError) {
@@ -89,7 +88,42 @@ export const UserProvider = ({ children }) => {
                 // Store user in storage with timestamp
                 await storage.setItem(USER_STORAGE_KEY, JSON.stringify(userDataWithTimestamp));
               } else {
-                console.error('[UserContext] User document not found in Firestore');
+                // User document not found
+                if (firebaseUser.isAnonymous) {
+                  // For anonymous users (parents), the document may not exist yet
+                  // because ParentLogin creates it AFTER signInAnonymously
+                  // Wait a bit and retry before giving up
+
+                  // Retry up to 3 times with 500ms delay
+                  let retries = 3;
+                  let found = false;
+
+                  while (retries > 0 && !found) {
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    const retryDoc = await getDoc(userDocRef);
+                    if (retryDoc.exists()) {
+                      const userData = retryDoc.data();
+                      const userDataWithTimestamp = {
+                        ...userData,
+                        _cachedAt: Date.now()
+                      };
+                      setUser(userDataWithTimestamp);
+                      await storage.setItem(USER_STORAGE_KEY, JSON.stringify(userDataWithTimestamp));
+                      found = true;
+                    }
+                    retries--;
+                  }
+
+                  if (!found) {
+                    await signOut(auth);
+                    setUser(null);
+                    await storage.removeItem(USER_STORAGE_KEY);
+                  }
+                } else {
+                  console.error('[UserContext] User document not found in Firestore');
+                  setUser(null);
+                  await storage.removeItem(USER_STORAGE_KEY);
+                }
               }
             } catch (error) {
               console.error('[UserContext] Error fetching user profile:', error);
@@ -121,16 +155,21 @@ export const UserProvider = ({ children }) => {
 
   const logout = async () => {
     try {
-      // Only sign out from Firebase if user is authenticated (staff)
-      // Parents don't have Firebase auth, so we skip signOut for them
-      if (auth.currentUser) {
-        await signOut(auth);
+      await signOut(auth);
+
+      // Clear student cache to prevent cross-user data contamination
+      const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
+      const keys = await AsyncStorage.getAllKeys();
+      const cacheKeys = keys.filter(key => key.startsWith('@students_cache'));
+      if (cacheKeys.length > 0) {
+        await AsyncStorage.multiRemove(cacheKeys);
       }
+
       setUser(null);
-      await storage.removeItem(USER_STORAGE_KEY);
+      await storage.removeItem(USER_STORAGE_KEY); // Keep this line to clear user data
     } catch (error) {
       // Error during logout
-      throw error;
+      throw error; // Re-throw the error for handling upstream
     }
   };
 

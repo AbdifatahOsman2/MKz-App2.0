@@ -42,6 +42,8 @@ service cloud.firestore {
     // Users - FULL ADMIN ACCESS, user self-access
     match /users/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
+      // Allow reading teacher profiles (for parents to see teacher name)
+      allow read: if isSignedIn() && resource.data.type == 'teacher';
       allow read, create, update, delete: if isAdmin();
     }
 
@@ -71,14 +73,29 @@ service cloud.firestore {
       // Allow teachers to update lesson-related fields on any student
       allow update: if isTeacher() &&
                     request.resource.data.diff(resource.data).affectedKeys()
-                    .hasOnly(['lessons', 'updatedAt', 'lastUpdated', 'arabicProgress', 'hasCompletedArabic', 'quranProgress', 'attendance', 'behavior', 'teacherComments']);
+                    .hasOnly(['lessons', 'updatedAt', 'lastUpdated', 'arabicProgress', 'hasCompletedArabic', 'quranProgress', 'attendance', 'behavior', 'teacherComments', 'classId']);
     }
 
-    // Classes - Admin full access; teachers can access their own
+    // Classes - Admin full access; teachers can read all; owners and shared teachers can update
     match /classes/{classId} {
-      allow read: if isSignedIn() && (isAdmin() || resource.data.teacherId == request.auth.uid);
+      // Allow parents/students to read class info
+      allow read: if isSignedIn();
       allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
+      // Primary owner can update
+      allow update: if isTeacher() && resource.data.teacherId == request.auth.uid;
+      // Teachers in sharedWith can update class (except ownership fields)
+      allow update: if isTeacher() && 
+                    request.auth.uid in resource.data.sharedWith &&
+                    !request.resource.data.diff(resource.data).affectedKeys().hasAny(['teacherId', 'joinCode']);
+      // Allow any teacher to update sharedWith array (to join via code)
+      allow update: if isTeacher() &&
+                    request.resource.data.diff(resource.data).affectedKeys()
+                    .hasOnly(['sharedWith', 'updatedAt']);
+      // Allow teachers to update students array for transfers
+      allow update: if isTeacher() &&
+                    request.resource.data.diff(resource.data).affectedKeys()
+                    .hasOnly(['students', 'updatedAt']);
+      allow delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
       allow read, create, update, delete: if isAdmin();
     }
 
@@ -145,16 +162,18 @@ service cloud.firestore {
       // Admin full CRUD
       allow read, create, update, delete: if isAdmin();
 
-      // Teachers can read announcements for 'teachers' or 'both' audience
+      // Teachers can read announcements for 'teachers', 'both', or 'all' audience
       allow read: if isTeacher() && 
                   (resource.data.audience == 'teachers' || 
                    resource.data.audience == 'both' ||
+                   resource.data.audience == 'all' ||
                    resource.data.audience == null);
 
-      // Parents (including anonymous) can read announcements for 'parents' or 'both' audience
+      // Parents (including anonymous) can read announcements for 'parents', 'both', or 'all' audience
       allow read: if (isParent() || isAnonymousParent()) && 
                   (resource.data.audience == 'parents' || 
                    resource.data.audience == 'both' ||
+                   resource.data.audience == 'all' ||
                    resource.data.audience == null);
 
       // Allow teachers and parents to update only 'readBy' field (mark as read)

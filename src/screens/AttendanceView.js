@@ -75,7 +75,8 @@ export default function AttendanceView() {
     // Group by month
     const grouped = {};
     attendanceArray.forEach(record => {
-      const date = new Date(record.date);
+      const [year, month, day] = record.date.split('-').map(Number);
+      const date = new Date(year, month - 1, day);
       const monthYear = date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
       if (!grouped[monthYear]) {
@@ -120,7 +121,8 @@ export default function AttendanceView() {
 
   const formatDate = (dateStr) => {
     if (!dateStr) return 'N/A';
-    const date = new Date(dateStr);
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
     return date.toLocaleDateString('en-US', {
       weekday: 'long',
       month: 'short',
@@ -131,7 +133,8 @@ export default function AttendanceView() {
 
   const formatShortDate = (dateStr) => {
     if (!dateStr) return 'N/A';
-    const date = new Date(dateStr);
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
     return date.toLocaleDateString('en-US', {
       weekday: 'short',
       month: 'short',

@@ -1,6 +1,6 @@
-# MKZ Islamic Academy App
+# Alrahma Academy App
 
-A comprehensive React Native mobile application for managing Islamic education at MKZ Madrasah. The app serves three user types: **Administrators**, **Teachers**, and **Parents/Families**, providing tooxls for student management, progress tracking, attendance, behavior monitoring, and communication.
+A comprehensive React Native mobile application for managing Islamic education at Alrahma Academy. The app serves three user types: **Administrators**, **Teachers**, and **Parents/Families**, providing tooxls for student management, progress tracking, attendance, behavior monitoring, and communication.
 
 ---
 
@@ -16,7 +16,7 @@ A comprehensive React Native mobile application for managing Islamic education a
 
 ## App Overview
 
-MKZ Islamic Academy App is designed to streamline the management of Islamic education programs, specifically focusing on:
+Alrahma Academy App is designed to streamline the management of Islamic education programs, specifically focusing on:
 
 - **Arabic Language Learning**: Track student progress through letters, harakat, joining letters, words, and sentences
 - **Quran Memorization**: Monitor surah-by-surah memorization progress with ayah-level tracking
@@ -577,4 +577,4 @@ npx expo run:android
 
 ## License
 
-Private - MKZ Islamic Academy
+Private - Alrahma Academy

@@ -2,7 +2,7 @@ export default {
   expo: {
     name: "Alrahma Academy",
     slug: "mkz",
-    version: "2.1.1",
+    version: "3.0.0",
     orientation: "portrait",
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
@@ -10,12 +10,12 @@ export default {
     splash: {
       image: "./assets/splash-icon.png",
       resizeMode: "contain",
-      backgroundColor: "#0d1117"
+      backgroundColor: "#F8F3E7"
     },
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.abdifatah.mkz",
-      buildNumber: "1",
+      buildNumber: "2",
       infoPlist: {
         ITSAppUsesNonExemptEncryption: false,
         UIBackgroundModes: ["remote-notification"],
@@ -42,7 +42,7 @@ export default {
       geminiApiKey: process.env.GEMINI_API_KEY || ""
     },
     owner: "hygalac",
-    runtimeVersion: "2.1.1",
+    runtimeVersion: "3.0.0",
     updates: {
       url: "https://u.expo.dev/16b53029-08fb-4d52-9373-d9cd3059c432"
     }

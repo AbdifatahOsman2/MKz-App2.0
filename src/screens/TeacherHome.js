@@ -15,6 +15,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  RefreshControl
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
@@ -70,9 +71,9 @@ export default function TeacherHome() {
     totalStudents: 0,
     suspendedCount: 0,
     needsImprovementCount: 0,
-    averageScore: 100,
     studentsAtRisk: [],
   });
+  const [refreshing, setRefreshing] = useState(false);
 
   // Animation refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -189,6 +190,16 @@ export default function TeacherHome() {
       // console.warn('Failed to save notes:', error.message);
     }
   };
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await Promise.all([
+      loadClasses(),
+      loadAnnouncements(),
+      loadNotes(),
+    ]);
+    setRefreshing(false);
+  }, [loadClasses, loadAnnouncements, loadNotes]);
 
   // Islamic date helper
   const getIslamicDate = () => {
@@ -572,225 +583,222 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+          }
         >
           {/* Header */}
           <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Image source={require('../../assets/icon.png')} style={styles.appIcon} resizeMode="contain" />
-            <View>
-              <Text style={[theme.typography.caption, { color: theme.muted }]}>Welcome back,</Text>
-              <Text style={[theme.typography.h1, { color: theme.primary }]}>{user?.name || 'Teacher'}</Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            onPress={() => navigation.navigate('Profile')}
-            style={[styles.settingsButton, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-          >
-            <Settings size={24} color={theme.primary} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Islamic Date Section */}
-        <Animated.View style={{ opacity: dateCardAnim }}>
-          <View style={[styles.dateSection, { backgroundColor: theme.card, borderLeftColor: theme.secondaryGreen }]}>
-          <View style={styles.dateHeader}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-              <Calendar size={20} color={theme.secondaryGreen} />
-              <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                Today's Date
-              </Text>
+            <View style={styles.headerLeft}>
+              <Image source={require('../../assets/icon.png')} style={styles.appIcon} resizeMode="contain" />
+              <View>
+                <Text style={[theme.typography.caption, { color: theme.muted }]}>Welcome back,</Text>
+                <Text style={[theme.typography.h1, { color: theme.primary }]}>{user?.name || 'Teacher'}</Text>
+              </View>
             </View>
             <TouchableOpacity
-              style={styles.announcementButton}
-              onPress={() => setAnnouncementModalVisible(true)}
-              activeOpacity={0.7}
+              onPress={() => navigation.navigate('Profile')}
+              style={[styles.settingsButton, { backgroundColor: theme.card, ...theme.shadows.sm }]}
             >
-              <Bell size={20} color={theme.secondaryGreen} />
-              {announcements.length > 0 && (
-                <View style={[styles.announcementBadge, { backgroundColor: theme.error }]}>
-                  <Text style={styles.announcementBadgeText}>
-                    {announcements.length > 9 ? '9+' : announcements.length}
-                  </Text>
-                </View>
-              )}
+              <Settings size={24} color={theme.primary} />
             </TouchableOpacity>
           </View>
-          <Text style={[theme.typography.h2, { color: theme.primary, marginTop: 8 }]}>{dateInfo.gregorian}</Text>
-          <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4 }]}>{dateInfo.hijri}</Text>
-          <Text style={[theme.typography.caption, { color: theme.secondaryGreen, marginTop: 2, fontWeight: '600' }]}>
-            {dateInfo.weekday}
-          </Text>
-        </View>
-        </Animated.View>
 
-        {/* Quick Stats */}
-        <Animated.View style={{ opacity: statsAnim }}>
-          <View style={styles.statsRow}>
-          <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-            <Users size={24} color={theme.info} />
-            <Text style={[theme.typography.h1, { color: theme.primary, marginTop: theme.spacing.sm }]}>
-              {behaviorStats.totalStudents}
-            </Text>
-            <Text style={[theme.typography.caption, { color: theme.muted }]}>Students</Text>
-          </View>
-          <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-            <BookOpen size={24} color={theme.secondaryGreen} />
-            <Text style={[theme.typography.h1, { color: theme.primary, marginTop: theme.spacing.sm }]}>
-              {classes.length}
-            </Text>
-            <Text style={[theme.typography.caption, { color: theme.muted }]}>Classes</Text>
-          </View>
-        </View>
-        </Animated.View>
-
-        {/* Behavior Overview */}
-        <Animated.View style={{ opacity: behaviorAnim }}>
-          {behaviorStats.totalStudents > 0 && (
-            <View style={[styles.behaviorSection, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <View style={styles.behaviorHeader}>
-                <ClipboardList size={20} color={theme.primary} />
-                <Text style={[theme.typography.h3, { color: theme.primary, marginLeft: 8 }]}>Behavior Overview</Text>
+          {/* Islamic Date Section */}
+          <Animated.View style={{ opacity: dateCardAnim }}>
+            <View style={[styles.dateSection, { backgroundColor: theme.card, borderLeftColor: theme.secondaryGreen }]}>
+              <View style={styles.dateHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                  <Calendar size={20} color={theme.secondaryGreen} />
+                  <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
+                    Today's Date
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.announcementButton}
+                  onPress={() => setAnnouncementModalVisible(true)}
+                  activeOpacity={0.7}
+                >
+                  <Bell size={20} color={theme.secondaryGreen} />
+                  {announcements.length > 0 && (
+                    <View style={[styles.announcementBadge, { backgroundColor: theme.error }]}>
+                      <Text style={styles.announcementBadgeText}>
+                        {announcements.length > 9 ? '9+' : announcements.length}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
               </View>
+              <Text style={[theme.typography.h2, { color: theme.primary, marginTop: 8 }]}>{dateInfo.gregorian}</Text>
+              <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4 }]}>{dateInfo.hijri}</Text>
+              <Text style={[theme.typography.caption, { color: theme.secondaryGreen, marginTop: 2, fontWeight: '600' }]}>
+                {dateInfo.weekday}
+              </Text>
+            </View>
+          </Animated.View>
 
-            {/* Stats Row */}
-            <View style={[styles.behaviorStatsRow, { backgroundColor: theme.background }]}>
-              <View style={styles.behaviorStatItem}>
-                <Text style={[styles.behaviorStatValue, { color: theme.success || '#22C55E' }]}>
-                  {behaviorStats.averageScore}
+          {/* Quick Stats */}
+          <Animated.View style={{ opacity: statsAnim }}>
+            <View style={styles.statsRow}>
+              <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
+                <Users size={24} color={theme.info} />
+                <Text style={[theme.typography.h1, { color: theme.primary, marginTop: theme.spacing.sm }]}>
+                  {behaviorStats.totalStudents}
                 </Text>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Avg Score</Text>
+                <Text style={[theme.typography.caption, { color: theme.muted }]}>Students</Text>
               </View>
-              <View style={styles.behaviorStatItem}>
-                <Text style={[styles.behaviorStatValue, { color: theme.error }]}>{behaviorStats.suspendedCount}</Text>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Suspended</Text>
-              </View>
-              <View style={styles.behaviorStatItem}>
-                <Text style={[styles.behaviorStatValue, { color: '#F97316' }]}>
-                  {behaviorStats.needsImprovementCount}
+              <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
+                <BookOpen size={24} color={theme.secondaryGreen} />
+                <Text style={[theme.typography.h1, { color: theme.primary, marginTop: theme.spacing.sm }]}>
+                  {classes.length}
                 </Text>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>At Risk</Text>
+                <Text style={[theme.typography.caption, { color: theme.muted }]}>Classes</Text>
               </View>
             </View>
+          </Animated.View>
 
-            {/* Students At Risk */}
-            {behaviorStats.studentsAtRisk.length > 0 ? (
-              <View style={styles.atRiskSection}>
-                <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
-                  Students Needing Attention
-                </Text>
-                {behaviorStats.studentsAtRisk.slice(0, 3).map((student) => (
-                  <TouchableOpacity
-                    key={student.id}
-                    style={[styles.atRiskStudent, { backgroundColor: theme.background, borderLeftColor: theme.error }]}
-                    onPress={() => {
-                      navigation.navigate('StudentView', { studentId: student.id });
-                    }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
-                        {student.name}
-                      </Text>
-                      <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 2 }]}>
-                        {student.className}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.scoreBadge,
-                        { backgroundColor: student.score < 51 ? theme.error + '20' : '#F97316' + '20' },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          theme.typography.caption,
-                          { color: student.score < 51 ? theme.error : '#F97316', fontWeight: '700' },
-                        ]}
+          {/* Behavior Overview */}
+          <Animated.View style={{ opacity: behaviorAnim }}>
+            {behaviorStats.totalStudents > 0 && (
+              <View style={[styles.behaviorSection, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <View style={styles.behaviorHeader}>
+                  <ClipboardList size={20} color={theme.primary} />
+                  <Text style={[theme.typography.h3, { color: theme.primary, marginLeft: 8 }]}>Behavior Overview</Text>
+                </View>
+
+                {/* Stats Row */}
+                <View style={[styles.behaviorStatsRow, { backgroundColor: theme.background }]}>
+                  <View style={styles.behaviorStatItem}>
+                    <Text style={[styles.behaviorStatValue, { color: theme.success || '#22C55E' }]}>
+                      {behaviorStats.averageScore}
+                    </Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted }]}>Avg Score</Text>
+                  </View>
+                  <View style={styles.behaviorStatItem}>
+                    <Text style={[styles.behaviorStatValue, { color: theme.error }]}>{behaviorStats.suspendedCount}</Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted }]}>Suspended</Text>
+                  </View>
+                  <View style={styles.behaviorStatItem}>
+                    <Text style={[styles.behaviorStatValue, { color: '#F97316' }]}>
+                      {behaviorStats.needsImprovementCount}
+                    </Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted }]}>At Risk</Text>
+                  </View>
+                </View>
+
+                {/* Students At Risk */}
+                {behaviorStats.studentsAtRisk.length > 0 ? (
+                  <View style={styles.atRiskSection}>
+                    <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
+                      Students Needing Attention
+                    </Text>
+                    {behaviorStats.studentsAtRisk.slice(0, 3).map((student) => (
+                      <TouchableOpacity
+                        key={student.id}
+                        style={[styles.atRiskStudent, { backgroundColor: theme.background, borderLeftColor: theme.error }]}
+                        onPress={() => {
+                          navigation.navigate('StudentView', { studentId: student.id });
+                        }}
                       >
-                        {student.score}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            ) : (
-              <View style={[styles.allOkMessage, { backgroundColor: (theme.success || '#22C55E') + '10' }]}>
-                <CheckCircle size={20} color={theme.success || '#22C55E'} />
-                <Text style={[theme.typography.body, { color: theme.success || '#22C55E', marginLeft: 8 }]}>
-                  All students are doing well!
-                </Text>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
+                            {student.name}
+                          </Text>
+                          <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 2 }]}>
+                            {student.className}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.scoreBadge,
+                            { backgroundColor: student.score < 51 ? theme.error + '20' : '#F97316' + '20' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              theme.typography.caption,
+                              { color: student.score < 51 ? theme.error : '#F97316', fontWeight: '700' },
+                            ]}
+                          >
+                            {student.score}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={[styles.allOkMessage, { backgroundColor: (theme.success || '#22C55E') + '10' }]}>
+                    <CheckCircle size={20} color={theme.success || '#22C55E'} />
+                    <Text style={[theme.typography.body, { color: theme.success || '#22C55E', marginLeft: 8 }]}>
+                      All students are doing well!
+                    </Text>
+                  </View>
+                )}
               </View>
             )}
-          </View>
-        )}
-        </Animated.View>
+          </Animated.View>
 
-        {/* Quick Actions */}
-        <Animated.View style={{ opacity: actionsAnim }}>
-          <View style={styles.section}>
-            <Text style={[theme.typography.h2, { color: theme.primary, marginBottom: 12 }]}>Quick Actions</Text>
-          <View style={styles.quickActionsGrid}>
-            {/* Row 1 */}
-            <View style={styles.quickActionsRow}>
-              <TouchableOpacity
-                style={[styles.quickActionButton, { backgroundColor: theme.card, borderColor: theme.secondaryGreen + '30' }]}
-                activeOpacity={1}
-                onPress={() => animatePress(aiButtonScale, handleAIInsights)}
-              >
-                <Animated.View style={{ transform: [{ scale: aiButtonScale }], alignItems: 'center' }}>
-                  <Brain size={26} color={theme.secondaryGreen} />
-                  <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 8, fontWeight: '600' }]}>
-                    AI Insights
-                  </Text>
-                </Animated.View>
-              </TouchableOpacity>
+          {/* Quick Actions */}
+          <Animated.View style={{ opacity: actionsAnim }}>
+            <View style={styles.section}>
+              <Text style={[theme.typography.h2, { color: theme.primary, marginBottom: 16 }]}>Quick Actions</Text>
+              <View style={styles.quickActionsRow}>
+                <TouchableOpacity
+                  style={[styles.quickActionCompact, { backgroundColor: theme.card }]}
+                  activeOpacity={0.7}
+                  onPress={() => animatePress(aiButtonScale, handleAIInsights)}
+                >
+                  <Animated.View style={{ transform: [{ scale: aiButtonScale }], alignItems: 'center' }}>
+                    <Brain size={22} color={theme.secondaryGreen} strokeWidth={2} />
+                    <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
+                      AI Insights
+                    </Text>
+                  </Animated.View>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[styles.quickActionButton, { backgroundColor: theme.card, borderColor: theme.secondaryGreen + '30' }]}
-                activeOpacity={1}
-                onPress={() => animatePress(addStudentButtonScale, () => navigation.navigate('StudentForm'))}
-              >
-                <Animated.View style={{ transform: [{ scale: addStudentButtonScale }], alignItems: 'center' }}>
-                  <UserPlus size={26} color={theme.secondaryGreen} />
-                  <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 8, fontWeight: '600' }]}>
-                    Add Student
-                  </Text>
-                </Animated.View>
-              </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.quickActionCompact, { backgroundColor: theme.card }]}
+                  activeOpacity={0.7}
+                  onPress={() => animatePress(addStudentButtonScale, () => navigation.navigate('StudentForm'))}
+                >
+                  <Animated.View style={{ transform: [{ scale: addStudentButtonScale }], alignItems: 'center' }}>
+                    <UserPlus size={22} color={theme.secondaryGreen} strokeWidth={2} />
+                    <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
+                      Add Student
+                    </Text>
+                  </Animated.View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.quickActionCompact, { backgroundColor: theme.card }]}
+                  activeOpacity={0.7}
+                  onPress={() => animatePress(createClassButtonScale, () => navigation.navigate('ClassForm'))}
+                >
+                  <Animated.View style={{ transform: [{ scale: createClassButtonScale }], alignItems: 'center' }}>
+                    <PlusCircle size={22} color={theme.secondaryGreen} strokeWidth={2} />
+                    <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
+                      New Class
+                    </Text>
+                  </Animated.View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.quickActionCompact, { backgroundColor: theme.card }]}
+                  activeOpacity={0.7}
+                  onPress={() => animatePress(notesButtonScale, () => setNoteModalVisible(true))}
+                >
+                  <Animated.View style={{ transform: [{ scale: notesButtonScale }], alignItems: 'center' }}>
+                    <Edit2 size={22} color={theme.secondaryGreen} strokeWidth={2} />
+                    <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
+                      Notes
+                    </Text>
+                  </Animated.View>
+                </TouchableOpacity>
+              </View>
             </View>
+          </Animated.View>
 
-            {/* Row 2 */}
-            <View style={styles.quickActionsRow}>
-              <TouchableOpacity
-                style={[styles.quickActionButton, { backgroundColor: theme.card, borderColor: theme.secondaryGreen + '30' }]}
-                activeOpacity={1}
-                onPress={() => animatePress(createClassButtonScale, () => navigation.navigate('ClassForm'))}
-              >
-                <Animated.View style={{ transform: [{ scale: createClassButtonScale }], alignItems: 'center' }}>
-                  <PlusCircle size={26} color={theme.secondaryGreen} />
-                  <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 8, fontWeight: '600' }]}>
-                    Create Class
-                  </Text>
-                </Animated.View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.quickActionButton, { backgroundColor: theme.card, borderColor: theme.secondaryGreen + '30' }]}
-                activeOpacity={1}
-                onPress={() => animatePress(notesButtonScale, () => setNoteModalVisible(true))}
-              >
-                <Animated.View style={{ transform: [{ scale: notesButtonScale }], alignItems: 'center' }}>
-                  <Edit2 size={26} color={theme.secondaryGreen} />
-                  <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 8, fontWeight: '600' }]}>
-                    Notes
-                  </Text>
-                </Animated.View>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-        </Animated.View>
-
-      </ScrollView>
+        </ScrollView>
       </Animated.View>
 
       {/* Notes Bottom Sheet Modal */}
@@ -1039,8 +1047,8 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                             announcement.priority === 'urgent'
                               ? theme.error
                               : announcement.priority === 'high'
-                              ? '#FFA500'
-                              : theme.secondaryGreen,
+                                ? '#FFA500'
+                                : theme.secondaryGreen,
                         },
                       ]}
                     >
@@ -1051,8 +1059,8 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                             announcement.priority === 'urgent'
                               ? theme.error
                               : announcement.priority === 'high'
-                              ? '#FFA500'
-                              : theme.secondaryGreen
+                                ? '#FFA500'
+                                : theme.secondaryGreen
                           }
                         />
                         <Text style={[theme.typography.body, { color: theme.primary, flex: 1, marginLeft: 8, fontWeight: '600' }]}>
@@ -1237,21 +1245,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     marginBottom: 20,
   },
-  quickActionsGrid: {
-    gap: 12,
-  },
+  // Quick Actions - Compact Row
   quickActionsRow: {
     flexDirection: 'row',
-    gap: 12,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  quickActionButton: {
+  quickActionCompact: {
     flex: 1,
-    padding: 20,
-    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 8,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    minHeight: 100,
   },
   noteItem: {
     flexDirection: 'row',

@@ -181,3 +181,31 @@ export const getStatusLabel = (status) => {
   const found = PROGRESS_STATUSES.find(s => s.value === status);
   return found ? found.label : 'Not Started';
 };
+
+/**
+ * Check if a student has completed all Arabic categories
+ * @param {Object} arabicProgress - The student's arabicProgress object
+ * @returns {boolean} - True if all categories are completed
+ */
+export const hasCompletedAllArabicCategories = (arabicProgress) => {
+  if (!arabicProgress) return false;
+
+  const requiredCategories = [
+    'basicLetters',
+    'mixedBasicLetters',
+    'harakatLetters',
+    'mixedHarakatLetters',
+    'tanweenLesson',
+    'sukoonLesson',
+    'continuedSukoon',
+    'fathahWawSukoon',
+    'fathahYaSukoon',
+    'longVowels',
+    'shortLongComparison',
+    'shamsQamar'
+  ];
+
+  return requiredCategories.every(category =>
+    arabicProgress[category] === 'completed'
+  );
+};

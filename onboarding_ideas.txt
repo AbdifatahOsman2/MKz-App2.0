@@ -1,0 +1,25 @@
+# Onboarding Screen Ideas
+
+## 1. Welcome Screen
+**Headline:** Welcome to Alrahma Academy
+**Sub-headline:** Connecting Parents, Teachers & Students
+**Body Text:** A unified platform to track progress, attendance, and nurture Islamic education together.
+**Illustration Idea:** A warm, inviting illustration of a mosque silhouette at sunrise with a family (father, mother, child) walking towards it, or holding hands. Soft, calming colors (greens, teals, warm yellows).
+
+## 2. Track & Improve
+**Headline:** Follow Their Journey
+**Sub-headline:** Monitor Quran & Arabic Progress
+**Body Text:** Stay updated with daily lesson tracking, memorization milestones, and behavior reports in real-time.
+**Illustration Idea:** A 3D or flat illustration of a student reading the Quran with a "progress bar" or "growth chart" floating above or beside them, maybe with stars or badges indicating achievements.
+
+## 3. Stay Connected
+**Headline:** Bridge the Gap
+**Sub-headline:** Seamless Communication
+**Body Text:** Direct updates from teachers, instant class announcements, and a shared calendar for all important dates.
+**Illustration Idea:** Two speech bubbles or a phone screen showing a chat interface with a "Teacher" avatar and a "Parent" avatar, connected by a dotted line or heart. A calendar icon could be in the background.
+
+## 4. Get Started
+**Headline:** Bismillah
+**Sub-headline:** Let's Begin
+**Body Text:** Join our community and empower the next generation with knowledge and character.
+**Illustration Idea:** An open book (Quran) radiating light, or a "Start" button style graphic with Islamic geometric patterns integrated into the design.

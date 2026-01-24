@@ -6,8 +6,9 @@ import {
   FlatList,
   TouchableOpacity,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
 import { getTeacherClasses, getAllClasses } from '../../services/firebase';
@@ -21,10 +22,13 @@ export default function ClassesTab() {
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [copiedCode, setCopiedCode] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    loadClasses();
-  }, [user]);
+  useFocusEffect(
+    React.useCallback(() => {
+      loadClasses();
+    }, [user])
+  );
 
   const loadClasses = async () => {
     try {
@@ -44,6 +48,12 @@ export default function ClassesTab() {
       setLoading(false);
     }
   };
+
+  const onRefresh = React.useCallback(async () => {
+    setRefreshing(true);
+    await loadClasses();
+    setRefreshing(false);
+  }, [user]);
 
   const handleCopyJoinCode = async (code, classId) => {
     await Clipboard.setStringAsync(code);
@@ -164,14 +174,6 @@ export default function ClassesTab() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={[theme.typography.h1, { color: theme.primary }]}>Classes</Text>
-        {user?.type === 'admin' && (
-          <TouchableOpacity
-            style={[styles.addButton, { backgroundColor: theme.primary }]}
-            onPress={() => navigation.navigate('ClassForm')}
-          >
-            <Plus size={24} color={theme.white} />
-          </TouchableOpacity>
-        )}
       </View>
 
       {/* Classes List */}
@@ -182,6 +184,14 @@ export default function ClassesTab() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[theme.primary]}
+              tintColor={theme.primary}
+            />
+          }
         />
       ) : (
         <View style={styles.emptyState}>

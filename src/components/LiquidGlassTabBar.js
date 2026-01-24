@@ -1,6 +1,5 @@
 import React from 'react';
 import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import { BlurView } from 'expo-blur';
 import { SymbolView } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,74 +25,75 @@ const LiquidGlassTabBar = ({ state, descriptors, navigation }) => {
   };
 
   return (
-    <View style={[styles.container, { paddingBottom: insets.bottom + 16 }]}>
-      <BlurView
-        intensity={80}
-        tint={isDark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
-        style={styles.blurContainer}
-      >
-        <View style={[styles.innerBorder, { borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.3)' }]}>
-          <View style={styles.tabBar}>
-            {state.routes.map((route, index) => {
-              const { options } = descriptors[route.key];
-              const isFocused = state.index === index;
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: theme.card,
+          borderTopColor: theme.border,
+          paddingBottom: insets.bottom || 8,
+        }
+      ]}
+    >
+      <View style={styles.tabBar}>
+        {state.routes.map((route, index) => {
+          const { options } = descriptors[route.key];
+          const isFocused = state.index === index;
 
-              const iconName = options.tabBarIcon?.name || 'house';
+          const iconName = options.tabBarIcon?.name || 'house';
 
-              return (
-                <TouchableOpacity
-                  key={route.key}
-                  accessibilityRole="button"
-                  accessibilityState={isFocused ? { selected: true } : {}}
-                  accessibilityLabel={options.tabBarAccessibilityLabel}
-                  testID={options.tabBarTestID}
-                  onPress={() => handleTabPress(route, isFocused)}
-                  style={styles.tab}
-                  activeOpacity={0.7}
-                >
-                  <View
-                    style={[
-                      styles.iconContainer,
-                      isFocused && [styles.iconContainerActive, { backgroundColor: theme.secondaryGreen + '20' }],
-                    ]}
-                  >
-                    {Platform.OS === 'ios' ? (
-                      <SymbolView
-                        name={iconName}
-                        style={styles.icon}
-                        type={isFocused ? 'hierarchical' : 'monochrome'}
-                        tintColor={isFocused ? theme.secondaryGreen : theme.muted}
-                        animationSpec={{
-                          effect: {
-                            type: isFocused ? 'bounce' : 'pulse',
-                          },
-                          repeating: false,
-                        }}
-                        fallback={
-                          <View
-                            style={[
-                              styles.fallbackIcon,
-                              { backgroundColor: isFocused ? theme.secondaryGreen : theme.muted },
-                            ]}
-                          />
-                        }
-                      />
-                    ) : (
-                      // Android fallback
+          return (
+            <TouchableOpacity
+              key={route.key}
+              accessibilityRole="button"
+              accessibilityState={isFocused ? { selected: true } : {}}
+              accessibilityLabel={options.tabBarAccessibilityLabel}
+              testID={options.tabBarTestID}
+              onPress={() => handleTabPress(route, isFocused)}
+              style={styles.tab}
+              activeOpacity={0.7}
+            >
+              <View
+                style={[
+                  styles.iconContainer,
+                  isFocused && [styles.iconContainerActive, { backgroundColor: theme.secondaryGreen + '20' }],
+                ]}
+              >
+                {Platform.OS === 'ios' ? (
+                  <SymbolView
+                    name={iconName}
+                    style={styles.icon}
+                    type={isFocused ? 'hierarchical' : 'monochrome'}
+                    tintColor={isFocused ? theme.secondaryGreen : theme.muted}
+                    animationSpec={{
+                      effect: {
+                        type: isFocused ? 'bounce' : 'pulse',
+                      },
+                      repeating: false,
+                    }}
+                    fallback={
                       <View
                         style={[
                           styles.fallbackIcon,
                           { backgroundColor: isFocused ? theme.secondaryGreen : theme.muted },
                         ]}
                       />
-                    )}
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      </BlurView>
+                    }
+                  />
+                ) : (
+                  // Android fallback
+                  <View
+                    style={[
+                      styles.fallbackIcon,
+                      { backgroundColor: isFocused ? theme.secondaryGreen : theme.muted },
+                    ]}
+                  />
+                )}
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
     </View>
   );
 };
@@ -104,37 +104,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-  },
-  blurContainer: {
-    width: '100%',
-    borderRadius: 32,
-    overflow: 'hidden',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.12,
-        shadowRadius: 24,
-      },
-      android: {
-        elevation: 8,
-      },
-    }),
-  },
-  innerBorder: {
-    borderRadius: 32,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-    overflow: 'hidden',
+    borderTopWidth: 1,
   },
   tabBar: {
     flexDirection: 'row',
-    height: 64,
+    height: 60,
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 16,
+    paddingHorizontal: 8,
   },
   tab: {
     flex: 1,

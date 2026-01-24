@@ -14,9 +14,10 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { useNavigation } from '@react-navigation/native';
-import { collection, query, where, getDocs } from 'firebase/firestore';
-import { db } from '../services/firebase';
-import { Key, AlertCircle, ArrowLeft } from 'lucide-react-native';
+import { collection, query, where, getDocs, doc, setDoc } from 'firebase/firestore';
+import { signInAnonymously, signOut } from 'firebase/auth';
+import { db, auth } from '../services/firebase';
+import { Key, AlertCircle } from 'lucide-react-native';
 
 export default function ParentLogin() {
   const { theme } = useTheme();
@@ -38,37 +39,57 @@ export default function ParentLogin() {
     setError('');
 
     try {
-      // Look up students by family code
+      // 1. Sign in anonymously first to get permission to read
+      // We need to be authenticated to query the students collection based on security rules
+      const userCredential = await signInAnonymously(auth);
+      const user = userCredential.user;
+
+      // 2. Validate family code against students collection
       const studentsRef = collection(db, 'students');
       const q = query(studentsRef, where('familyCode', '==', familyCode.toUpperCase()));
       const querySnapshot = await getDocs(q);
 
       if (querySnapshot.empty) {
         setError('Invalid family code. Please check and try again.');
+        // Cleanup: sign out since validation failed
+        try {
+          await signOut(auth);
+        } catch (e) {
+          console.error('Error signing out:', e);
+        }
         setLoading(false);
         return;
       }
 
-      // Get student data to extract parent name
+      // 3. Get student data to extract parent name
       const firstStudent = querySnapshot.docs[0].data();
       const parentName = firstStudent.parentName || 'Parent';
 
-      // Create parent user session
+      // 4. Create/Update parent user document in Firestore
       const parentUser = {
-        uid: `parent-${familyCode.toUpperCase()}`,
+        uid: user.uid,
         name: parentName,
         type: 'parent',
         familyCode: familyCode.toUpperCase(),
         studentCount: querySnapshot.docs.length,
+        isAnonymous: true,
+        createdAt: new Date().toISOString(),
       };
 
+      await setDoc(doc(db, 'users', user.uid), parentUser);
+
+      // 5. Update application state
       await setUser(parentUser);
 
-      // Navigation happens automatically via UserContext state change
     } catch (error) {
+      console.error('Login error:', error);
       setError('Login failed. Please try again.');
+      // Attempt to sign out if we managed to sign in but failed elsewhere
+      try {
+        await signOut(auth);
+      } catch (e) { }
     } finally {
-      setLoading(false);
+      if (loading) setLoading(false);
     }
   };
 
@@ -82,15 +103,6 @@ export default function ParentLogin() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Back Button */}
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.navigate('StaffLogin')}
-          activeOpacity={0.7}
-        >
-          <ArrowLeft size={24} color={theme.primary} />
-        </TouchableOpacity>
-
         {/* Logo */}
         <View style={styles.logoContainer}>
           <Image
@@ -205,12 +217,13 @@ const styles = StyleSheet.create({
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 32,
+    marginTop: 20,
   },
   logo: {
-    width: 80,
-    height: 80,
-    borderRadius: 20,
+    width: 120,
+    height: 120,
+    borderRadius: 30,
   },
   card: {
     borderRadius: 16,

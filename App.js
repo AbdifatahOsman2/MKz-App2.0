@@ -1,8 +1,10 @@
-import React, { useContext } from 'react';
+import React, { useContext, useState, useEffect } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, ActivityIndicator } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { StatusBar } from 'expo-status-bar';
 
 // Fonts - Sans for UI & Body
 import { useFonts, IBMPlexSans_400Regular, IBMPlexSans_500Medium } from '@expo-google-fonts/ibm-plex-sans';
@@ -21,6 +23,7 @@ import LiquidGlassTabBar from './src/components/LiquidGlassTabBar';
 // Auth Screens
 import ParentLogin from './src/screens/ParentLogin';
 import StaffLogin from './src/screens/StaffLogin';
+import OnboardingScreen from './src/screens/OnboardingScreen';
 
 // Tab Screens
 import DashboardTab from './src/screens/tabs/DashboardTab';
@@ -33,6 +36,7 @@ import ClassView from './src/screens/ClassView';
 import ClassForm from './src/screens/ClassForm';
 import StudentView from './src/screens/StudentView';
 import StudentForm from './src/screens/StudentForm';
+import TeacherForm from './src/screens/TeacherForm';
 import ChildView from './src/screens/ChildView';
 
 // Lesson Screens
@@ -49,6 +53,8 @@ import BehaviorSettings from './src/screens/BehaviorSettings';
 // Settings & Info Screens
 import Help from './src/screens/Help';
 import Rules from './src/screens/Rules';
+import MadrasahRules from './src/screens/MadrasahRules';
+import HelpSupport from './src/screens/HelpSupport';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -118,15 +124,6 @@ const MainTabs = () => {
           />
         </>
       )}
-      {user?.type === 'parent' && (
-        <Tab.Screen
-          name="Children"
-          component={StudentsTab}
-          options={{
-            tabBarIcon: { name: 'figure.2.and.child.holdinghands' },
-          }}
-        />
-      )}
       <Tab.Screen
         name="Profile"
         component={ProfileTab}
@@ -140,9 +137,16 @@ const MainTabs = () => {
 
 const AppContent = () => {
   const { user, isLoading: userLoading } = useContext(UserContext);
-  const { theme, isLoading: themeLoading } = useTheme();
+  const { theme, isDark, isLoading: themeLoading } = useTheme();
+  const [isFirstLaunch, setIsFirstLaunch] = useState(null);
 
-  const isLoading = userLoading || themeLoading;
+  useEffect(() => {
+    AsyncStorage.getItem('@has_seen_onboarding').then(value => {
+      setIsFirstLaunch(value === null);
+    });
+  }, []);
+
+  const isLoading = userLoading || themeLoading || isFirstLaunch === null;
 
   if (isLoading) {
     return (
@@ -153,38 +157,47 @@ const AppContent = () => {
   }
 
   return (
-    <NavigationContainer>
-      <Stack.Navigator screenOptions={{ headerShown: false }}>
-        {!user ? (
-          // Auth Stack
-          <>
-            <Stack.Screen name="ParentLogin" component={ParentLogin} />
-            <Stack.Screen name="StaffLogin" component={StaffLogin} />
-          </>
-        ) : (
-          // Main App with Tabs
-          <>
-            <Stack.Screen name="MainTabs" component={MainTabs} />
-            {/* Detail Screens (pushed on top of tabs) */}
-            <Stack.Screen name="ClassView" component={ClassView} />
-            <Stack.Screen name="ClassForm" component={ClassForm} />
-            <Stack.Screen name="StudentView" component={StudentView} />
-            <Stack.Screen name="StudentForm" component={StudentForm} />
-            <Stack.Screen name="ChildView" component={ChildView} />
-            <Stack.Screen name="LessonForm" component={LessonForm} />
-            <Stack.Screen name="LessonList" component={LessonList} />
-            <Stack.Screen name="AllLessons" component={AllLessons} />
-            <Stack.Screen name="AttendanceView" component={AttendanceView} />
-            <Stack.Screen name="BehaviorView" component={BehaviorView} />
-            <Stack.Screen name="BehaviorHistory" component={BehaviorHistory} />
-            {user.type === 'admin' && (
-              <Stack.Screen name="BehaviorSettings" component={BehaviorSettings} />
-            )}
-            <Stack.Screen name="Help" component={Help} />
-            <Stack.Screen name="Rules" component={Rules} />
-          </>
-        )}
-      </Stack.Navigator>
-    </NavigationContainer>
+    <>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <NavigationContainer>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          {!user ? (
+            // Auth Stack
+            <>
+              {isFirstLaunch && (
+                <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+              )}
+              <Stack.Screen name="ParentLogin" component={ParentLogin} />
+              <Stack.Screen name="StaffLogin" component={StaffLogin} />
+            </>
+          ) : (
+            // Main App with Tabs
+            <>
+              <Stack.Screen name="MainTabs" component={MainTabs} />
+              {/* Detail Screens (pushed on top of tabs) */}
+              <Stack.Screen name="ClassView" component={ClassView} />
+              <Stack.Screen name="ClassForm" component={ClassForm} />
+              <Stack.Screen name="StudentView" component={StudentView} />
+              <Stack.Screen name="StudentForm" component={StudentForm} />
+              <Stack.Screen name="TeacherForm" component={TeacherForm} />
+              <Stack.Screen name="ChildView" component={ChildView} />
+              <Stack.Screen name="LessonForm" component={LessonForm} />
+              <Stack.Screen name="LessonList" component={LessonList} />
+              <Stack.Screen name="AllLessons" component={AllLessons} />
+              <Stack.Screen name="AttendanceView" component={AttendanceView} />
+              <Stack.Screen name="BehaviorView" component={BehaviorView} />
+              <Stack.Screen name="BehaviorHistory" component={BehaviorHistory} />
+              {user.type === 'admin' && (
+                <Stack.Screen name="BehaviorSettings" component={BehaviorSettings} />
+              )}
+              <Stack.Screen name="Help" component={Help} />
+              <Stack.Screen name="Rules" component={Rules} />
+              <Stack.Screen name="MadrasahRules" component={MadrasahRules} />
+              <Stack.Screen name="HelpSupport" component={HelpSupport} />
+            </>
+          )}
+        </Stack.Navigator>
+      </NavigationContainer>
+    </>
   );
 };

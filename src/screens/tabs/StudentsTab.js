@@ -9,18 +9,20 @@ import {
   TextInput,
   Animated,
   Platform,
+  RefreshControl,
+  Modal,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getAllStudents, getTeacherClasses, getStudentsByClassId, updateStudentAttendance } from '../../services/firebase';
-import { Plus, Search, User, BookOpen, CheckCircle, XCircle, Clock } from 'lucide-react-native';
+import { getAllStudents, getTeacherClasses, getStudentsByClassId, updateStudentAttendance, getAllTeachers, getAllClasses } from '../../services/firebase';
+import { Plus, Search, User, BookOpen, CheckCircle, XCircle, Clock, Filter, Check } from 'lucide-react-native';
 
-// Cache configuration
-const STUDENTS_CACHE_KEY = '@students_cache';
-const CACHE_TIMESTAMP_KEY = '@students_cache_timestamp';
+// Cache configuration - keys are user-specific now
+const getCacheKey = (userId) => `@students_cache_${userId}`;
+const getCacheTimestampKey = (userId) => `@students_cache_timestamp_${userId}`;
 const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
 // Separate component for student card to properly use React hooks
@@ -97,7 +99,7 @@ const StudentCard = ({ item, user, theme, attendanceStatus, submittingAttendance
         <View style={styles.studentHeader}>
           <View style={styles.studentHeaderLeft}>
             <View style={[styles.avatar, { backgroundColor: theme.secondaryGreen }]}>
-              <User size={24} color={theme.white} />
+              <User size={20} color={theme.white} />
             </View>
             <View style={styles.studentInfo}>
               <Text style={[theme.typography.h3, { color: theme.primary }]}>{studentName}</Text>
@@ -266,6 +268,13 @@ export default function StudentsTab() {
   const [searchQuery, setSearchQuery] = useState('');
   const [attendanceStatus, setAttendanceStatus] = useState({}); // Track attendance per student
   const [submittingAttendance, setSubmittingAttendance] = useState({}); // Track loading state
+  const [refreshing, setRefreshing] = useState(false); // Track pull-to-refresh state
+
+  // Filter state
+  const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [activeFilter, setActiveFilter] = useState({ type: 'all', id: null, name: 'All Students' });
+  // const [teachers, setTeachers] = useState([]); // Teacher filtering removed
+  const [classesList, setClassesList] = useState([]);
 
   // Use useFocusEffect to reload on screen focus
   useFocusEffect(
@@ -276,12 +285,37 @@ export default function StudentsTab() {
 
   useEffect(() => {
     filterStudents();
-  }, [searchQuery, students]);
+  }, [searchQuery, students, activeFilter]);
+
+  // Load filter options for admin and teachers
+  useEffect(() => {
+    if (user?.type === 'admin' || user?.type === 'teacher') {
+      const loadOptions = async () => {
+        try {
+          let cList;
+          if (user?.type === 'admin') {
+            cList = await getAllClasses();
+          } else {
+            // Teachers get their owned + shared classes
+            cList = await getTeacherClasses(user.uid);
+          }
+          setClassesList(cList);
+        } catch (e) {
+          // Handle error silently
+        }
+      };
+      loadOptions();
+    }
+  }, [user]);
 
   const loadStudents = async (forceRefresh = false) => {
     try {
+      // Get user-specific cache keys
+      const STUDENTS_CACHE_KEY = getCacheKey(user?.uid);
+      const CACHE_TIMESTAMP_KEY = getCacheTimestampKey(user?.uid);
+
       // Try to load from cache first for instant display
-      if (!forceRefresh) {
+      if (!forceRefresh && user?.uid) {
         const cachedData = await AsyncStorage.getItem(STUDENTS_CACHE_KEY);
         if (cachedData) {
           const students = JSON.parse(cachedData);
@@ -319,26 +353,30 @@ export default function StudentsTab() {
           // Fetch classes first
           const classes = await getTeacherClasses(user.uid);
 
-          // OPTIMIZATION: Fetch all students in parallel instead of sequentially
-          const studentPromises = classes.map(classItem =>
-            getStudentsByClassId(classItem.id)
-          );
+          if (classes.length === 0) {
+            studentsData = [];
+          } else {
+            // OPTIMIZATION: Fetch all students in parallel instead of sequentially
+            const studentPromises = classes.map(classItem => {
+              return getStudentsByClassId(classItem.id);
+            });
 
-          const classStudentsArrays = await Promise.all(studentPromises);
+            const classStudentsArrays = await Promise.all(studentPromises);
 
-          // Flatten the results
-          studentsData = classStudentsArrays.flat();
+            // Flatten the results
+            studentsData = classStudentsArrays.flat();
 
-          // Remove duplicates (in case student is in multiple classes)
-          const uniqueStudents = [];
-          const seenIds = new Set();
-          for (const student of studentsData) {
-            if (!seenIds.has(student.id)) {
-              seenIds.add(student.id);
-              uniqueStudents.push(student);
+            // Remove duplicates (in case student is in multiple classes)
+            const uniqueStudents = [];
+            const seenIds = new Set();
+            for (const student of studentsData) {
+              if (!seenIds.has(student.id)) {
+                seenIds.add(student.id);
+                uniqueStudents.push(student);
+              }
             }
+            studentsData = uniqueStudents;
           }
-          studentsData = uniqueStudents;
 
         } else if (user?.type === 'parent') {
           const allStudents = await getAllStudents();
@@ -347,20 +385,20 @@ export default function StudentsTab() {
           );
         }
 
-        // Update cache with fresh data
-        await AsyncStorage.setItem(STUDENTS_CACHE_KEY, JSON.stringify(studentsData));
-        await AsyncStorage.setItem(CACHE_TIMESTAMP_KEY, now.toString());
-
         setStudents(studentsData);
         setFilteredStudents(studentsData);
 
+        // Update cache with fresh data using user-specific keys
+        if (user?.uid) {
+          await AsyncStorage.setItem(getCacheKey(user.uid), JSON.stringify(studentsData));
+          await AsyncStorage.setItem(getCacheTimestampKey(user.uid), now.toString());
+        }
+
         // Load today's attendance for each student (teachers only)
         if (user?.type === 'teacher') {
-          // Use local timezone date to avoid UTC offset issues
           const today = getLocalDateString();
           const todayAttendance = {};
 
-          // OPTIMIZATION: Process attendance data synchronously (it's already loaded)
           studentsData.forEach((student) => {
             if (student.attendance?.[today]) {
               todayAttendance[student.id] = student.attendance[today].status;
@@ -387,19 +425,31 @@ export default function StudentsTab() {
   };
 
   const filterStudents = () => {
-    if (!searchQuery.trim()) {
-      setFilteredStudents(students);
-      return;
+    let filtered = students;
+
+    // Apply category filter
+    if (activeFilter.type === 'class') {
+      filtered = filtered.filter(s => s.classId === activeFilter.id);
     }
 
-    const query = searchQuery.toLowerCase();
-    const filtered = students.filter((student) => {
-      const fullName = `${student.firstName || ''} ${student.lastName || ''}`.toLowerCase();
-      const name = (student.name || '').toLowerCase();
-      return fullName.includes(query) || name.includes(query);
-    });
+    // Apply search query
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter((student) => {
+        const fullName = `${student.firstName || ''} ${student.lastName || ''}`.toLowerCase();
+        const name = (student.name || '').toLowerCase();
+        return fullName.includes(query) || name.includes(query);
+      });
+    }
 
     setFilteredStudents(filtered);
+  };
+
+  // Pull-to-refresh handler
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadStudents(true); // Force refresh
+    setRefreshing(false);
   };
 
   const handleAttendance = async (studentId, status, animValue, animateButtonFn, e) => {
@@ -417,21 +467,20 @@ export default function StudentsTab() {
     // Trigger button press animation
     animateButtonFn(animValue);
 
-    // Get today's date string in local timezone
     const dateStr = getLocalDateString();
 
     try {
-      // Set submitting state for this student
       setSubmittingAttendance(prev => ({ ...prev, [studentId]: true }));
 
-      // Update attendance in Firebase
       await updateStudentAttendance(studentId, dateStr, status);
 
-      // Update local state to reflect the change
       setAttendanceStatus(prev => ({ ...prev, [studentId]: status }));
 
       // Invalidate cache to trigger fresh data fetch on next load
-      await AsyncStorage.removeItem(CACHE_TIMESTAMP_KEY);
+      if (user?.uid) {
+        await AsyncStorage.removeItem(getCacheKey(user.uid));
+        await AsyncStorage.removeItem(getCacheTimestampKey(user.uid));
+      }
 
       // Success animation - brief scale up
       Animated.sequence([
@@ -489,15 +538,23 @@ export default function StudentsTab() {
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={[theme.typography.h1, { color: theme.primary }]}>
-          {user?.type === 'parent' ? 'My Children' : 'Students'}
-        </Text>
-        {user?.type === 'admin' && (
+        <View>
+          <Text style={[theme.typography.h1, { color: theme.primary }]}>
+            {user?.type === 'parent' ? 'My Children' : 'Students'}
+          </Text>
+          {activeFilter.type !== 'all' && (
+            <Text style={[theme.typography.caption, { color: theme.secondaryGreen }]}>
+              Filtered by: {activeFilter.name}
+            </Text>
+          )}
+        </View>
+
+        {(user?.type === 'admin' || user?.type === 'teacher') && (
           <TouchableOpacity
-            style={[styles.addButton, { backgroundColor: theme.primary }]}
-            onPress={() => navigation.navigate('StudentForm')}
+            style={[styles.filterButton, { backgroundColor: activeFilter.type !== 'all' ? theme.secondaryGreen : theme.card }]}
+            onPress={() => setFilterModalVisible(true)}
           >
-            <Plus size={24} color={theme.white} />
+            <Filter size={20} color={activeFilter.type !== 'all' ? theme.white : theme.primary} />
           </TouchableOpacity>
         )}
       </View>
@@ -522,6 +579,14 @@ export default function StudentsTab() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[theme.primary]}
+              tintColor={theme.primary}
+            />
+          }
         />
       ) : (
         <View style={styles.emptyState}>
@@ -538,7 +603,71 @@ export default function StudentsTab() {
           </Text>
         </View>
       )}
-    </View>
+
+      {/* Filter Modal */}
+      <Modal
+        visible={filterModalVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setFilterModalVisible(false)}
+      >
+        <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+            <Text style={[theme.typography.h3, { color: theme.primary }]}>Filter Students</Text>
+            <TouchableOpacity
+              onPress={() => setFilterModalVisible(false)}
+              style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
+            >
+              <Text style={{ color: theme.primary, fontWeight: 'bold' }}>Done</Text>
+            </TouchableOpacity>
+          </View>
+
+          <FlatList
+            data={[
+              { type: 'header', title: 'General' },
+              { type: 'option', label: 'All Students', value: 'all', id: null },
+              { type: 'header', title: 'By Class' },
+              ...classesList.map(c => ({ type: 'option', label: c.name, value: 'class', id: c.id })),
+            ]}
+            keyExtractor={(item, index) => index.toString()}
+            contentContainerStyle={{ padding: 20 }}
+            renderItem={({ item }) => {
+              if (item.type === 'header') {
+                return (
+                  <Text style={[styles.filterSectionTitle, { color: theme.muted }]}>
+                    {item.title}
+                  </Text>
+                );
+              }
+
+              const isSelected = activeFilter.type === item.value && activeFilter.id === item.id;
+
+              return (
+                <TouchableOpacity
+                  style={[
+                    styles.filterOption,
+                    {
+                      backgroundColor: theme.card,
+                      borderColor: isSelected ? theme.secondaryGreen : theme.border,
+                      borderWidth: isSelected ? 2 : 1
+                    }
+                  ]}
+                  onPress={() => {
+                    setActiveFilter({ type: item.value, id: item.id, name: item.label });
+                    setFilterModalVisible(false);
+                  }}
+                >
+                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: isSelected ? '700' : '400' }]}>
+                    {item.label}
+                  </Text>
+                  {isSelected && <Check size={20} color={theme.secondaryGreen} />}
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </View>
+      </Modal>
+    </View >
   );
 }
 
@@ -551,8 +680,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    marginBottom: 16,
+    paddingHorizontal: 16, // Reduced from 20
+    marginBottom: 12, // Reduced from 16
   },
   addButton: {
     width: 48,
@@ -564,19 +693,19 @@ const styles = StyleSheet.create({
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 20,
-    marginBottom: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    marginHorizontal: 16, // Reduced from 20
+    marginBottom: 12, // Reduced from 16
+    paddingHorizontal: 14, // Reduced from 16
+    paddingVertical: 10, // Reduced from 12
     borderRadius: 12,
   },
   searchInput: {
     flex: 1,
-    marginLeft: 12,
-    fontSize: 16,
+    marginLeft: 10, // Reduced from 12
+    fontSize: 15, // Reduced from 16
   },
   listContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16, // Reduced from 20
     paddingBottom: 100,
   },
   studentCard: {
@@ -585,7 +714,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   studentCardMain: {
-    padding: 16,
+    padding: 14, // Reduced from 16
   },
   studentHeader: {
     flexDirection: 'row',
@@ -598,9 +727,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 44, // Reduced from 52
+    height: 44,
+    borderRadius: 22,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
@@ -646,5 +775,41 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 40,
+  },
+  filterButton: {
+    padding: 10,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContainer: {
+    flex: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    borderBottomWidth: 1,
+  },
+  closeButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+  },
+  filterSectionTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 20,
+    marginBottom: 10,
+    textTransform: 'uppercase',
+  },
+  filterOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 10,
   },
 });

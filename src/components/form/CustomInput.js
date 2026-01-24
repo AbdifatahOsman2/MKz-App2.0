@@ -10,7 +10,8 @@ export const CustomInput = ({
   error,
   multiline = false,
   keyboardType = 'default',
-  maxLength
+  maxLength,
+  ...props
 }) => {
   const { theme } = useTheme();
 
@@ -41,6 +42,7 @@ export const CustomInput = ({
         numberOfLines={multiline ? 4 : 1}
         keyboardType={keyboardType}
         maxLength={maxLength}
+        {...props}
       />
 
       {error && (

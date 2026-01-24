@@ -15,7 +15,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth } from '../services/firebase';
-import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowLeft } from 'lucide-react-native';
+import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react-native';
 
 export default function StaffLogin() {
   const { theme } = useTheme();
@@ -91,15 +91,6 @@ export default function StaffLogin() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Back Button */}
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-          activeOpacity={0.7}
-        >
-          <ArrowLeft size={24} color={theme.primary} />
-        </TouchableOpacity>
-
         {/* Logo */}
         <View style={styles.logoContainer}>
           <Image
@@ -250,12 +241,13 @@ const styles = StyleSheet.create({
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 32,
+    marginTop: 20,
   },
   logo: {
-    width: 80,
-    height: 80,
-    borderRadius: 20,
+    width: 120,
+    height: 120,
+    borderRadius: 30,
   },
   card: {
     borderRadius: 16,

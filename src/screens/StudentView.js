@@ -7,11 +7,14 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  Modal,
+  Alert,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import {
   ChevronLeft,
   User,
@@ -30,8 +33,18 @@ import {
   CheckCircle,
   Sunrise,
   Sunset,
+  ArrowRightLeft,
+  X,
+  ChevronRight,
+  Edit2,
+  Trash2,
 } from 'lucide-react-native';
-import { getStudentById } from '../services/firebase';
+import { getStudentById, getAllClasses, updateStudentRecord } from '../services/firebase';
+import { doc, updateDoc, arrayUnion, arrayRemove, getDoc, deleteDoc } from 'firebase/firestore';
+import { db } from '../services/firebase';
+import { BottomSheetModal } from '../components/modals';
+import { PrimaryButton, SecondaryButton } from '../components/buttons';
+import { CustomInput, CustomPicker } from '../components/form';
 import { formatLessonForDisplay, getSurahByNumber } from '../utils/quranData';
 import {
   ARABIC_CATEGORIES,
@@ -48,16 +61,53 @@ export default function StudentView() {
 
   const [student, setStudent] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [className, setClassName] = useState(null);
+  const [recentLessons, setRecentLessons] = useState([]);
+  const [transferModalVisible, setTransferModalVisible] = useState(false);
+  const [availableClasses, setAvailableClasses] = useState([]);
+  const [selectedClassId, setSelectedClassId] = useState('');
+  const [transferring, setTransferring] = useState(false);
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editForm, setEditForm] = useState({
+    firstName: '',
+    lastName: '',
+    age: '',
+    parentPhone: '',
+    schedule: '',
+    studyType: '',
+    status: '',
+  });
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    loadStudent();
-  }, [studentId]);
+  useFocusEffect(
+    React.useCallback(() => {
+      loadStudent();
+    }, [studentId])
+  );
 
   const loadStudent = async () => {
     try {
       setLoading(true);
       const studentData = await getStudentById(studentId);
       setStudent(studentData);
+
+      // Fetch class name if student has a classId
+      if (studentData.classId) {
+        try {
+          const classRef = doc(db, 'classes', studentData.classId);
+          const classSnap = await getDoc(classRef);
+          if (classSnap.exists()) {
+            setClassName(classSnap.data().name || 'Unknown Class');
+          } else {
+            setClassName('Class not found');
+          }
+        } catch (err) {
+          console.error('Error fetching class name:', err);
+          setClassName('Error loading class');
+        }
+      } else {
+        setClassName(null);
+      }
 
       // Get recent lessons (last 5)
       if (studentData.lessons && studentData.lessons.length > 0) {
@@ -71,7 +121,7 @@ export default function StudentView() {
         setRecentLessons([]);
       }
     } catch (error) {
-      // Handle error
+      console.error('Error loading student:', error);
     } finally {
       setLoading(false);
     }
@@ -116,8 +166,7 @@ export default function StudentView() {
   const lateDays = attendanceEntries.filter(a => a.status === 'late').length;
   const attendanceRate = totalDays > 0 ? Math.round((presentDays / totalDays) * 100) : 0;
 
-  // Get recent lessons
-  const recentLessons = (student.lessons || []).slice(-5).reverse();
+  // recentLessons is now managed in state and set in loadStudent()
 
   // Get recent teacher comments
   const teacherComments = student.teacherComments ? Object.entries(student.teacherComments)
@@ -156,6 +205,172 @@ export default function StudentView() {
     }
   };
 
+  // Transfer student handlers
+  const handleOpenTransferModal = async () => {
+    try {
+      setTransferModalVisible(true);
+      // Load ALL classes (not just teacher's classes)
+      const classes = await getAllClasses();
+      // Filter out current class
+      const filtered = classes.filter(c => c.id !== student.classId);
+      setAvailableClasses(filtered);
+    } catch (error) {
+      console.error('Error loading classes:', error);
+      Alert.alert('Error', 'Failed to load classes');
+    }
+  };
+
+  const handleTransferStudent = async () => {
+    if (!selectedClassId) {
+      Alert.alert('Error', 'Please select a class');
+      return;
+    }
+
+    try {
+      setTransferring(true);
+
+      // Update student's classId
+      await updateStudentRecord(studentId, {
+        classId: selectedClassId,
+      });
+
+      // Remove from old class if exists
+      if (student.classId) {
+        const oldClassRef = doc(db, 'classes', student.classId);
+        await updateDoc(oldClassRef, {
+          students: arrayRemove(studentId),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      // Add to new class
+      const newClassRef = doc(db, 'classes', selectedClassId);
+      await updateDoc(newClassRef, {
+        students: arrayUnion(studentId),
+        updatedAt: new Date().toISOString(),
+      });
+
+      // Clear AsyncStorage cache so students list refreshes
+      await AsyncStorage.removeItem('students_cache');
+      await AsyncStorage.removeItem('students_cache_timestamp');
+
+      Alert.alert('Success', 'Student transferred successfully!', [
+        {
+          text: 'OK',
+          onPress: () => {
+            setTransferModalVisible(false);
+            setSelectedClassId('');
+            // Navigate back to students list
+            navigation.navigate('MainTabs', { screen: 'Students' });
+          },
+        },
+      ]);
+    } catch (error) {
+      console.error('Error transferring student:', error);
+      Alert.alert('Error', 'Failed to transfer student');
+    } finally {
+      setTransferring(false);
+    }
+  };
+
+  const handleOpenEditModal = () => {
+    setEditForm({
+      firstName: student.firstName || '',
+      lastName: student.lastName || '',
+      age: student.age?.toString() || '',
+      parentPhone: student.parentPhone || '',
+      schedule: getDisplayValue(student.schedule, ''),
+      studyType: getDisplayValue(student.studyType, 'Quran'),
+      status: getDisplayValue(student.status, 'active'),
+    });
+    setEditModalVisible(true);
+  };
+
+  const handleSaveChanges = async () => {
+    // Validation
+    if (!editForm.firstName.trim()) {
+      Alert.alert('Error', 'First name is required');
+      return;
+    }
+
+    if (!editForm.lastName.trim()) {
+      Alert.alert('Error', 'Last name is required');
+      return;
+    }
+
+    const age = parseInt(editForm.age);
+    if (isNaN(age) || age < 1 || age > 100) {
+      Alert.alert('Error', 'Please enter a valid age (1-100)');
+      return;
+    }
+
+
+    try {
+      setSaving(true);
+
+      await updateStudentRecord(studentId, {
+        firstName: editForm.firstName.trim(),
+        lastName: editForm.lastName.trim(),
+        age,
+        parentPhone: editForm.parentPhone.trim(),
+        schedule: editForm.schedule,
+        studyType: editForm.studyType,
+        status: editForm.status,
+      });
+
+      await loadStudent();
+      setEditModalVisible(false);
+      Alert.alert('Success', 'Student updated successfully');
+    } catch (error) {
+      console.error('Error updating student:', error);
+      Alert.alert('Error', 'Failed to update student. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteStudent = () => {
+    Alert.alert(
+      'Delete Student?',
+      `Are you sure you want to delete "${studentName}"?\n\nThis will:\n• Remove all attendance records\n• Remove all lesson history\n• Remove all behavior incidents\n• Remove from assigned class\n• This action cannot be undone`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              // Remove from class if assigned
+              if (student.classId) {
+                const classRef = doc(db, 'classes', student.classId);
+                await updateDoc(classRef, {
+                  students: arrayRemove(studentId),
+                });
+              }
+
+              // Delete student document
+              const studentRef = doc(db, 'students', studentId);
+              await deleteDoc(studentRef);
+
+              // Clear cache
+              await AsyncStorage.removeItem('students_cache');
+              await AsyncStorage.removeItem('students_cache_timestamp');
+
+              Alert.alert('Success', 'Student deleted successfully');
+              navigation.navigate('MainTabs', { screen: 'Students' });
+            } catch (error) {
+              console.error('Error deleting student:', error);
+              Alert.alert('Error', 'Failed to delete student. Please try again.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       {/* Header */}
@@ -177,12 +392,30 @@ export default function StudentView() {
         <View style={[styles.profileCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
           <View style={styles.profileHeader}>
             <View style={[styles.avatar, { backgroundColor: theme.secondaryGreen }]}>
-              <User size={40} color={theme.white} />
+              <User size={28} color={theme.white} />
             </View>
             <View style={styles.profileInfo}>
-              <Text style={[theme.typography.h1, { color: theme.primary }]}>
-                {studentName}
-              </Text>
+              <View style={styles.nameRow}>
+                <Text style={[theme.typography.h1, { color: theme.primary, flex: 1 }]}>
+                  {studentName}
+                </Text>
+                {user?.type === 'admin' && (
+                  <TouchableOpacity
+                    onPress={handleOpenEditModal}
+                    style={[
+                      styles.editButton,
+                      {
+                        backgroundColor: theme.primary + '08',
+                        borderWidth: 1,
+                        borderColor: theme.primary + '20',
+                      }
+                    ]}
+                    activeOpacity={0.6}
+                  >
+                    <Edit2 size={16} color={theme.primary} strokeWidth={2} />
+                  </TouchableOpacity>
+                )}
+              </View>
               <View style={styles.profileMeta}>
                 <View style={[styles.badge, { backgroundColor: getDisplayValue(student.status, 'active') === 'active' ? theme.success + '20' : theme.error + '20' }]}>
                   <Text style={[theme.typography.caption, {
@@ -260,9 +493,9 @@ export default function StudentView() {
                   <Text style={[theme.typography.caption, { color: theme.muted }]}>Schedule</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
                     {getDisplayValue(student.schedule, 'morning').toLowerCase() === 'afternoon' ? (
-                      <Sunset size={16} color={theme.warning} />
+                      <Sunset size={16} color="#F59E0B" />
                     ) : (
-                      <Sunrise size={16} color={theme.info} />
+                      <Sunrise size={16} color="#3B82F6" />
                     )}
                     <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginLeft: 6, textTransform: 'capitalize' }]}>
                       {getDisplayValue(student.schedule, 'Morning')}
@@ -496,11 +729,19 @@ export default function StudentView() {
               <Text style={[theme.typography.caption, { color: theme.muted }]}>
                 RECENT LESSONS
               </Text>
-              {(student.lessons || []).length > 5 && (
-                <TouchableOpacity onPress={() => navigation.navigate('AllLessons', { studentId: student.id })}>
-                  <Text style={[theme.typography.caption, { color: theme.secondaryGreen, fontWeight: '600' }]}>
-                    View All
+              {(student.lessons || []).length > 0 && (
+                <TouchableOpacity
+                  style={[styles.viewAllButton, {
+                    backgroundColor: theme.secondaryGreen + '15',
+                    borderColor: theme.secondaryGreen,
+                  }]}
+                  onPress={() => navigation.navigate('AllLessons', { studentId: student.id })}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.viewAllText, { color: theme.secondaryGreen }]}>
+                    View All ({(student.lessons || []).length})
                   </Text>
+                  <ChevronRight size={16} color={theme.secondaryGreen} strokeWidth={3} />
                 </TouchableOpacity>
               )}
             </View>
@@ -616,9 +857,12 @@ export default function StudentView() {
               <View style={[styles.infoRow, { marginTop: 12 }]}>
                 <BookOpen size={16} color={theme.muted} />
                 <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Class ID</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2, fontSize: 12 }]}>
-                    {student.classId}
+                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Class</Text>
+                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
+                    {className || 'Loading...'}
+                  </Text>
+                  <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 2, fontSize: 11 }]}>
+                    ID: {student.classId}
                   </Text>
                 </View>
               </View>
@@ -658,7 +902,275 @@ export default function StudentView() {
             )}
           </View>
         </View>
+
+        {/* Transfer Student Button - Teachers Only */}
+        {isTeacher && (
+          <TouchableOpacity
+            style={[styles.transferButtonBottom, { backgroundColor: theme.info }]}
+            onPress={handleOpenTransferModal}
+            activeOpacity={0.8}
+          >
+            <ArrowRightLeft size={20} color={theme.white} strokeWidth={2.5} />
+            <Text style={[styles.transferButtonBottomText, { color: theme.white }]}>
+              Transfer to Different Class
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Delete Button (Admin Only) */}
+        {user?.type === 'admin' && (
+          <TouchableOpacity
+            style={[
+              styles.deleteButton,
+              {
+                backgroundColor: theme.error + '08',
+                borderColor: theme.error + '30',
+              }
+            ]}
+            onPress={handleDeleteStudent}
+            activeOpacity={0.6}
+          >
+            <Trash2 size={18} color={theme.error} strokeWidth={2} />
+            <Text style={[styles.deleteButtonText, { color: theme.error }]}>
+              Delete Student
+            </Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
+
+      {/* Transfer Student Modal */}
+      <Modal
+        visible={transferModalVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setTransferModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={() => setTransferModalVisible(false)}
+          />
+          <View style={[styles.modalContent, { backgroundColor: theme.card }]}>
+            {/* Modal Header */}
+            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+              <Text style={[styles.modalTitle, { color: theme.primary }]}>
+                Transfer Student
+              </Text>
+              <TouchableOpacity
+                onPress={() => setTransferModalVisible(false)}
+                style={styles.closeButton}
+              >
+                <X size={24} color={theme.muted} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Modal Body */}
+            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
+              <Text style={[styles.modalDescription, { color: theme.muted }]}>
+                Select a class to transfer {student?.firstName || 'this student'} to:
+              </Text>
+
+              {availableClasses.length === 0 ? (
+                <View style={styles.emptyClasses}>
+                  <AlertCircle size={48} color={theme.muted} />
+                  <Text style={[theme.typography.body, { color: theme.muted, marginTop: 16, textAlign: 'center' }]}>
+                    No other classes available
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.classesGrid}>
+                  {availableClasses.map((classItem) => (
+                    <TouchableOpacity
+                      key={classItem.id}
+                      style={[
+                        styles.classOption,
+                        {
+                          backgroundColor: selectedClassId === classItem.id
+                            ? theme.secondaryGreen + '15'
+                            : theme.background,
+                          borderColor: selectedClassId === classItem.id
+                            ? theme.secondaryGreen
+                            : theme.border,
+                        },
+                      ]}
+                      onPress={() => setSelectedClassId(classItem.id)}
+                    >
+                      <View style={styles.classOptionHeader}>
+                        <Users size={20} color={selectedClassId === classItem.id ? theme.secondaryGreen : theme.primary} />
+                        <Text
+                          style={[
+                            styles.classOptionName,
+                            {
+                              color: selectedClassId === classItem.id
+                                ? theme.secondaryGreen
+                                : theme.primary,
+                            },
+                          ]}
+                        >
+                          {classItem.name || 'Unnamed Class'}
+                        </Text>
+                      </View>
+                      {classItem.description && (
+                        <Text
+                          style={[
+                            styles.classOptionDesc,
+                            { color: theme.muted },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {classItem.description}
+                        </Text>
+                      )}
+                      {classItem.schedule && (
+                        <Text
+                          style={[
+                            styles.classOptionMeta,
+                            { color: theme.muted },
+                          ]}
+                        >
+                          {classItem.schedule} • {classItem.students?.length || 0} students
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Modal Footer */}
+            <View style={[styles.modalFooter, { borderTopColor: theme.border }]}>
+              <TouchableOpacity
+                style={[styles.cancelButton, { borderColor: theme.border }]}
+                onPress={() => setTransferModalVisible(false)}
+                disabled={transferring}
+              >
+                <Text style={[styles.cancelButtonText, { color: theme.muted }]}>
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.transferButton,
+                  { backgroundColor: theme.secondaryGreen },
+                  (transferring || !selectedClassId) && styles.buttonDisabled,
+                ]}
+                onPress={handleTransferStudent}
+                disabled={transferring || !selectedClassId}
+              >
+                {transferring ? (
+                  <ActivityIndicator size="small" color={theme.white} />
+                ) : (
+                  <>
+                    <ArrowRightLeft size={20} color={theme.white} strokeWidth={2.5} />
+                    <Text style={[styles.transferButtonText, { color: theme.white }]}>
+                      Transfer
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Edit Modal */}
+      <BottomSheetModal
+        visible={editModalVisible}
+        onClose={() => setEditModalVisible(false)}
+        title="Edit Student"
+      >
+        <ScrollView
+          style={{ maxHeight: '100%' }}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20 }}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Basic Information */}
+          <View style={{ marginBottom: 4 }}>
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#888', marginBottom: 12, marginTop: 8, letterSpacing: 0.5 }}>
+              BASIC INFORMATION
+            </Text>
+            <CustomInput
+              label="First Name"
+              value={editForm.firstName}
+              onChangeText={(text) => setEditForm({ ...editForm, firstName: text })}
+              placeholder="Enter first name"
+              required
+            />
+
+            <CustomInput
+              label="Last Name"
+              value={editForm.lastName}
+              onChangeText={(text) => setEditForm({ ...editForm, lastName: text })}
+              placeholder="Enter last name"
+              required
+            />
+
+            <CustomInput
+              label="Age"
+              value={editForm.age}
+              onChangeText={(text) => setEditForm({ ...editForm, age: text })}
+              placeholder="Enter age"
+              keyboardType="number-pad"
+              required
+            />
+
+            <CustomInput
+              label="Parent Phone"
+              value={editForm.parentPhone}
+              onChangeText={(text) => setEditForm({ ...editForm, parentPhone: text })}
+              placeholder="Enter parent phone number"
+              keyboardType="phone-pad"
+            />
+
+            <CustomPicker
+              label="Schedule"
+              value={editForm.schedule}
+              onValueChange={(value) => setEditForm({ ...editForm, schedule: value })}
+              options={[
+                { label: 'Morning', value: 'Morning' },
+                { label: 'Afternoon', value: 'Afternoon' },
+              ]}
+            />
+
+            <CustomPicker
+              label="Study Type"
+              value={editForm.studyType}
+              onValueChange={(value) => setEditForm({ ...editForm, studyType: value })}
+              options={[
+                { label: 'Quran', value: 'Quran' },
+                { label: 'Arabic', value: 'Arabic' },
+              ]}
+              required
+            />
+
+            <CustomPicker
+              label="Status"
+              value={editForm.status}
+              onValueChange={(value) => setEditForm({ ...editForm, status: value })}
+              options={[
+                { label: 'Active', value: 'active' },
+                { label: 'Inactive', value: 'inactive' },
+              ]}
+              required
+            />
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 12, marginTop: 24 }}>
+            <SecondaryButton
+              label="Cancel"
+              onPress={() => setEditModalVisible(false)}
+              fullWidth
+            />
+            <PrimaryButton
+              label="Save Changes"
+              onPress={handleSaveChanges}
+              loading={saving}
+              fullWidth
+            />
+          </View>
+        </ScrollView>
+      </BottomSheetModal>
     </SafeAreaView>
   );
 }
@@ -681,7 +1193,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 16,
+    paddingVertical: 12,
+    gap: 8,
   },
   backButton: {
     width: 40,
@@ -699,7 +1212,7 @@ const styles = StyleSheet.create({
   },
   profileCard: {
     borderRadius: 16,
-    padding: 20,
+    padding: 16,
     marginBottom: 20,
   },
   profileHeader: {
@@ -707,15 +1220,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 16,
   },
   profileInfo: {
     flex: 1,
+    marginLeft: 12,
   },
   profileMeta: {
     flexDirection: 'row',
@@ -926,5 +1440,196 @@ const styles = StyleSheet.create({
   infoRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+  },
+  // View All Button
+  viewAllButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    gap: 4,
+  },
+  viewAllText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  // Transfer Button at Bottom
+  transferButtonBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    borderRadius: 14,
+    marginHorizontal: 20,
+    marginTop: 24,
+    marginBottom: 24,
+    gap: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 6,
+      },
+    }),
+  },
+  transferButtonBottomText: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  // Transfer Modal Styles
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  modalContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '80%',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 16,
+      },
+    }),
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    borderBottomWidth: 1,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  closeButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBody: {
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+  },
+  modalDescription: {
+    fontSize: 15,
+    marginBottom: 20,
+    lineHeight: 22,
+  },
+  emptyClasses: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  classesGrid: {
+    gap: 12,
+  },
+  classOption: {
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 2,
+  },
+  classOptionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  classOptionName: {
+    fontSize: 16,
+    fontWeight: '700',
+    flex: 1,
+  },
+  classOptionDesc: {
+    fontSize: 14,
+    marginBottom: 4,
+  },
+  classOptionMeta: {
+    fontSize: 12,
+    textTransform: 'capitalize',
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    borderTopWidth: 1,
+  },
+  cancelButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  transferButton: {
+    flex: 1,
+    flexDirection: 'row',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  transferButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  editButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteButton: {
+    marginTop: 32,
+    marginBottom: 40,
+    marginHorizontal: 20,
+    paddingVertical: 16,
+    paddingHorizontal: 24,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  deleteButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

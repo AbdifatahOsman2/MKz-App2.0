@@ -11,17 +11,15 @@
     "preview": {
       "distribution": "internal"
     },
-    "production": {
-      "autoIncrement": true
-    }
+    "production": {}
   },
   "submit": {
     "production": {
-      "ios" : {
+      "ios": {
         "appleId": "abdifatahosman205@gmail.com",
         "ascAppId": "6739194717",
         "appleTeamId": "YTYH5B54ZJ"
-    }
+      }
     }
   }
 }

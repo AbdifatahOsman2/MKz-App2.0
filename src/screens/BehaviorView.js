@@ -29,9 +29,9 @@ import {
   X,
   CheckCircle,
 } from 'lucide-react-native';
-import { getStudentById, updateStudentRecord } from '../services/firebase';
+import { getStudentById, updateStudentRecord } from '../services/firebase.js';
 import { collection, query, where, getDocs, addDoc } from 'firebase/firestore';
-import { db } from '../services/firebase';
+import { db } from '../services/firebase.js';
 
 // Predefined behavior categories organized by severity level
 const BEHAVIOR_CATEGORIES = [

@@ -34,7 +34,7 @@ import {
   LogOut,
 } from 'lucide-react-native';
 import { doc, getDoc, collection, query, where, getDocs, updateDoc, deleteDoc } from 'firebase/firestore';
-import { db, leaveSharedClass } from '../services/firebase';
+import { db, leaveSharedClass } from '../services/firebase.js';
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheetModal } from '../components/modals';

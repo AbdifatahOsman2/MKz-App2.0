@@ -19,7 +19,7 @@ import {
   AlertCircle,
   Calendar,
 } from 'lucide-react-native';
-import { getStudentById } from '../services/firebase';
+import { getStudentById } from '../services/firebase.js';
 
 export default function AttendanceView() {
   const { theme } = useTheme();

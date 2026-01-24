@@ -16,7 +16,7 @@ import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { ChevronLeft, CheckCircle, Users, BookOpen, Calendar, FileText } from 'lucide-react-native';
-import { createClassRecord } from '../services/firebase';
+import { createClassRecord } from '../services/firebase.js';
 
 const SCHEDULE_OPTIONS = [
   { value: 'morning', label: 'Morning' },

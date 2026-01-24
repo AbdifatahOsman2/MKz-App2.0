@@ -11,7 +11,7 @@ import {
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
-import { getTeacherClasses, getAllClasses } from '../../services/firebase';
+import { getTeacherClasses, getAllClasses } from '../../services/firebase.js';
 import { Plus, Users, BookOpen, Calendar, Key, Copy, CheckCircle } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 

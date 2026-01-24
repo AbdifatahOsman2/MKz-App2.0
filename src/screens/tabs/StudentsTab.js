@@ -17,7 +17,7 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getAllStudents, getTeacherClasses, getStudentsByClassId, updateStudentAttendance, getAllTeachers, getAllClasses } from '../../services/firebase';
+import { getAllStudents, getTeacherClasses, getStudentsByClassId, updateStudentAttendance, getAllTeachers, getAllClasses } from '../../services/firebase.js';
 import { Plus, Search, User, BookOpen, CheckCircle, XCircle, Clock, Filter, Check } from 'lucide-react-native';
 
 // Cache configuration - keys are user-specific now

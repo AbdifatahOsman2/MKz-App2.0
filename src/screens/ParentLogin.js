@@ -16,7 +16,7 @@ import { UserContext } from '../context/UserContext';
 import { useNavigation } from '@react-navigation/native';
 import { collection, query, where, getDocs, doc, setDoc } from 'firebase/firestore';
 import { signInAnonymously, signOut } from 'firebase/auth';
-import { db, auth } from '../services/firebase';
+import { db, auth } from '../services/firebase.js';
 import { Key, AlertCircle } from 'lucide-react-native';
 
 export default function ParentLogin() {

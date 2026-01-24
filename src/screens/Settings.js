@@ -19,7 +19,7 @@ import {
   Key,
   X,
 } from 'lucide-react-native';
-import { joinClassByCode } from '../services/firebase';
+import { joinClassByCode } from '../services/firebase.js';
 
 export default function Settings() {
   const { theme, isDark, toggleTheme } = useTheme();

@@ -17,7 +17,7 @@ import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { User, ChevronLeft, CheckCircle, UserPlus, BookOpen, Phone, Users } from 'lucide-react-native';
-import { createStudentRecord, getTeacherClasses, getAllClasses } from '../services/firebase';
+import { createStudentRecord, getTeacherClasses, getAllClasses } from '../services/firebase.js';
 
 const STUDY_TYPES = [
   { value: 'Quran', label: 'Quran' },

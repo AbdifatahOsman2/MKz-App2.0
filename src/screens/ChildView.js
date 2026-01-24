@@ -24,7 +24,7 @@ import {
   AlertCircle,
   Users,
 } from 'lucide-react-native';
-import { getStudentById, db } from '../services/firebase';
+import { getStudentById, db } from '../services/firebase.js';
 import { doc, getDoc } from 'firebase/firestore';
 
 export default function ChildView() {

@@ -18,7 +18,7 @@ import { CustomInput } from '../components/form/CustomInput';
 import { CustomSwitch } from '../components/form/CustomSwitch';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { User, BookOpen, AlertCircle, CheckCircle, ChevronLeft, Check, FileText, Calendar, ClipboardList, Award, TrendingUp } from 'lucide-react-native';
-import { getStudentById, updateStudentLessons, updateStudentRecord } from '../services/firebase';
+import { getStudentById, updateStudentLessons, updateStudentRecord } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import {
   QURAN_SURAHS,

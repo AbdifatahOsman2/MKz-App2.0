@@ -45,7 +45,7 @@ import {
   getClassBehaviorSummary,
   getBehaviorStatus,
   getStudentById,
-} from '../services/firebase';
+} from '../services/firebase.js';
 
 const NOTES_STORAGE_KEY = '@teacher_notes';
 

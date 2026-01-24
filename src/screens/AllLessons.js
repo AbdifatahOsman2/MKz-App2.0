@@ -26,7 +26,7 @@ import {
   XCircle,
   BookOpen,
 } from 'lucide-react-native';
-import { getStudentById, updateSpecificLesson } from '../services/firebase';
+import { getStudentById, updateSpecificLesson } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import { formatLessonForDisplay } from '../utils/quranData';
 

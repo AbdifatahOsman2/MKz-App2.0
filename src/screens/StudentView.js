@@ -39,9 +39,9 @@ import {
   Edit2,
   Trash2,
 } from 'lucide-react-native';
-import { getStudentById, getAllClasses, updateStudentRecord } from '../services/firebase';
+import { getStudentById, getAllClasses, updateStudentRecord } from '../services/firebase.js';
 import { doc, updateDoc, arrayUnion, arrayRemove, getDoc, deleteDoc } from 'firebase/firestore';
-import { db } from '../services/firebase';
+import { db } from '../services/firebase.js';
 import { BottomSheetModal } from '../components/modals';
 import { PrimaryButton, SecondaryButton } from '../components/buttons';
 import { CustomInput, CustomPicker } from '../components/form';

@@ -14,7 +14,7 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
 import { signInWithEmailAndPassword } from 'firebase/auth';
-import { auth } from '../services/firebase';
+import { auth } from '../services/firebase.js';
 import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react-native';
 
 export default function StaffLogin() {

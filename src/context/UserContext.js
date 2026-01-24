@@ -2,7 +2,7 @@ import { createContext, useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { auth, db } from '../services/firebase';
+import { auth, db } from '../services/firebase.js';
 
 // Platform-specific storage
 let storage;

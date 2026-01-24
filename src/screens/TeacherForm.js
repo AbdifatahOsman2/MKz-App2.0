@@ -15,7 +15,7 @@ import { UserContext } from '../context/UserContext';
 import { CustomInput } from '../components/form/CustomInput';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { ChevronLeft, CheckCircle, UserPlus, User, Mail, Phone, BookOpen } from 'lucide-react-native';
-import { createTeacherAccount } from '../services/firebase';
+import { createTeacherAccount } from '../services/firebase.js';
 
 export default function TeacherForm({ navigation }) {
   const { theme } = useTheme();

@@ -6,7 +6,7 @@ import { UserContext } from '../context/UserContext';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Settings, BookOpen, Users, GraduationCap, Bell, Shield, Plus, UserPlus, DollarSign, AlertCircle, X, ChevronLeft, ChevronRight, CheckCircle, Download, FileText, Search, Send, Trash2, Activity, Cpu, Server, Database } from 'lucide-react-native';
 import { collection, getDocs, query, where } from 'firebase/firestore';
-import { db, getFamilyPaidMarks, setFamilyPaidMark, createAnnouncement, getAllAnnouncements, deleteAnnouncement, getAllTeachers, getAllStudents, updateTeacherProfile, deleteTeacher } from '../services/firebase';
+import { db, getFamilyPaidMarks, setFamilyPaidMark, createAnnouncement, getAllAnnouncements, deleteAnnouncement, getAllTeachers, getAllStudents, updateTeacherProfile, deleteTeacher } from '../services/firebase.js';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';

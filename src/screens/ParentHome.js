@@ -16,7 +16,7 @@ import { UserContext } from '../context/UserContext';
 import { useNavigation } from '@react-navigation/native';
 import { Bell, Users, BookOpen, ChevronRight, Award, Calendar, Clock, X, ClipboardList } from 'lucide-react-native';
 import { collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
-import { db, getAllAnnouncements } from '../services/firebase';
+import { db, getAllAnnouncements } from '../services/firebase.js';
 
 export default function ParentHome() {
   const { theme } = useTheme();

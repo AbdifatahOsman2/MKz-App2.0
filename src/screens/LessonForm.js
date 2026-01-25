@@ -324,17 +324,23 @@ export default function LessonForm({ route, navigation }) {
           // ✨ NEW: Check if student has completed ALL Arabic categories
           if (student.studyType === 'Arabic' && hasCompletedAllArabicCategories(updatedProgress)) {
 
-            // Auto-convert to Quran student
+            // Auto-convert to Quran student with initialized progress
             await updateStudentRecord(studentId, {
               studyType: 'Quran',
               hasCompletedArabic: true,
+              quranProgress: {
+                currentSurah: 1,           // Start with Al-Fatihah
+                currentAyah: 1,
+                completedSurahs: [],
+                tajweedRules: []
+              },
               updatedAt: new Date().toISOString()
             });
 
             // Show celebration alert
             Alert.alert(
               '🎉 Arabic Program Complete!',
-              `${student.firstName || 'Student'} has completed all Arabic lessons and is now a Quran student!`,
+              `${student.firstName || 'Student'} has completed all Arabic lessons!\n\nThey are now ready to begin their Quran journey starting with Surah Al-Fatihah.`,
               [
                 {
                   text: 'Amazing!',

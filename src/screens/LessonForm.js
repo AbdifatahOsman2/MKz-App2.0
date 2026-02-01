@@ -28,6 +28,7 @@ import {
   formatSurahDisplay,
   normalizeLessonContent,
   formatLessonForDisplay,
+  updateSurahCoverage,
 } from '../utils/quranData';
 
 import {
@@ -159,6 +160,12 @@ export default function LessonForm({ route, navigation }) {
       setFromAyah((fromAyah || 1).toString());
       setToAyah(toAyah.toString());
       setMemorizationStatus('needs help');
+    } else if (memorization === 'not passed' && surahNumber && toAyah) {
+      // Repeat same range if not passed
+      setSelectedSurah(surahNumber);
+      setFromAyah((fromAyah || 1).toString());
+      setToAyah(toAyah.toString());
+      setMemorizationStatus('not passed'); // Pre-select not passed status
     } else if (memorization === 'homework' && surahNumber && toAyah) {
       // ✨ NEW: For pending homework, keep same range so teacher can easily assign same content
       setSelectedSurah(surahNumber);
@@ -232,9 +239,7 @@ export default function LessonForm({ route, navigation }) {
       if (!homeworkType) {
         newErrors.homeworkType = 'Please select homework type';
       }
-      if (!homeworkDetails) {
-        newErrors.homeworkDetails = 'Please enter homework details';
-      }
+
       if (!homeworkDueDate) {
         newErrors.homeworkDueDate = 'Please enter due date';
       }
@@ -367,37 +372,31 @@ export default function LessonForm({ route, navigation }) {
         lessonData.content.memorization = memorizationStatus;
         lessonData.status = memorizationStatus;
 
-        // Update quranProgress on student record (similar to Arabic)
+        // Get current progress or initialize with defaults
         const currentProgress = student?.quranProgress || {
           currentSurah: 1,
           currentAyah: 1,
-          completedSurahs: []
+          completedSurahs: [],
+          surahCoverage: {}
         };
+
+        // Use helper to update surah coverage and detect completion
+        // This tracks per-ayah coverage and automatically marks surahs complete
+        // when all ayahs have been passed (works for any memorization order)
+        const progressWithCoverage = updateSurahCoverage(
+          currentProgress,
+          surah.number,
+          parseInt(fromAyah),
+          parseInt(toAyah),
+          memorizationStatus
+        );
 
         // Update current position
         const updatedProgress = {
-          ...currentProgress,
+          ...progressWithCoverage,
           currentSurah: surah.number,
           currentAyah: parseInt(toAyah)
         };
-
-        // If surah is completed (memorized status and final ayah), add to completed list
-        if (memorizationStatus === 'memorized' && parseInt(toAyah) >= surah.ayahCount) {
-          if (!updatedProgress.completedSurahs) {
-            updatedProgress.completedSurahs = [];
-          }
-          // Add to completed if not already there
-          if (!updatedProgress.completedSurahs.includes(surah.number)) {
-            updatedProgress.completedSurahs.push(surah.number);
-          }
-
-          // Move to next surah
-          const nextSurah = getSurahByNumber(surah.number + 1);
-          if (nextSurah) {
-            updatedProgress.currentSurah = nextSurah.number;
-            updatedProgress.currentAyah = 1;
-          }
-        }
 
         try {
 
@@ -427,10 +426,19 @@ export default function LessonForm({ route, navigation }) {
   };
 
   // Generate surah options for picker
-  const surahOptions = QURAN_SURAHS.map(surah => ({
-    value: surah.number,
-    label: formatSurahDisplay(surah),
-  }));
+  // Order: Al-Fatihah (1), then An-Nas (114) backwards to Al-Baqarah (2)
+  const surahOptions = [
+    // First, Al-Fatihah (1)
+    {
+      value: QURAN_SURAHS[0].number,
+      label: formatSurahDisplay(QURAN_SURAHS[0]),
+    },
+    // Then reverse order from An-Nas (114) to Al-Baqarah (2)
+    ...QURAN_SURAHS.slice(1).reverse().map(surah => ({
+      value: surah.number,
+      label: formatSurahDisplay(surah),
+    }))
+  ];
 
   if (loading) {
     return (

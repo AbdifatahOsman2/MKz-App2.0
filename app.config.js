@@ -8,14 +8,14 @@ export default {
     userInterfaceStyle: "light",
     newArchEnabled: true,
     splash: {
-      image: "./assets/splash-icon.png",
+      image: "./assets/splash.png",
       resizeMode: "contain",
       backgroundColor: "#F8F3E7"
     },
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.abdifatah.mkz",
-      buildNumber: "3",
+      buildNumber: "5",
       infoPlist: {
         ITSAppUsesNonExemptEncryption: false,
         UIBackgroundModes: ["remote-notification"],
@@ -32,7 +32,7 @@ export default {
     web: {
       favicon: "./assets/favicon.png"
     },
-    plugins: ["expo-font"],
+    plugins: ["expo-font", "@react-native-community/datetimepicker"],
     extra: {
       eas: {
         projectId: "d9f1aad1-1d7e-4c7d-a4c5-a7e89e2aa602"

@@ -162,9 +162,13 @@ export default function ParentHome() {
           </View>
           <View style={styles.cardRightSection}>
             {hasPendingHomework(child) && (
-              <View style={[styles.homeworkBadge, { backgroundColor: theme.info + '15' }]}>
-                <ClipboardList size={12} color={theme.info} />
-                <Text style={[styles.homeworkBadgeText, { color: theme.info }]}>HW</Text>
+              <View style={[styles.homeworkBadge, {
+                backgroundColor: theme.info + '25',
+                borderWidth: 1.5,
+                borderColor: theme.info
+              }]}>
+                <ClipboardList size={14} color={theme.info} strokeWidth={2.5} />
+                <Text style={[styles.homeworkBadgeText, { color: theme.info }]}>Homework</Text>
               </View>
             )}
             <ChevronRight size={22} color={theme.muted} />
@@ -475,14 +479,15 @@ const styles = StyleSheet.create({
   homeworkBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    gap: 5,
   },
   homeworkBadgeText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
+    letterSpacing: 0.2,
   },
   avatar: {
     width: 56,

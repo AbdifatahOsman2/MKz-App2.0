@@ -1,4 +1,4 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { ChevronLeft, CheckCircle, Users, BookOpen, Calendar, FileText } from 'lucide-react-native';
-import { createClassRecord } from '../services/firebase.js';
+import { createClassRecord, getAllTeachers } from '../services/firebase.js';
 
 const SCHEDULE_OPTIONS = [
   { value: 'morning', label: 'Morning' },
@@ -33,10 +33,30 @@ export default function ClassForm({ navigation }) {
   const [description, setDescription] = useState('');
   const [schedule, setSchedule] = useState('morning');
   const [expectedStudents, setExpectedStudents] = useState('20');
+  const [teacherId, setTeacherId] = useState('');
+
+  // Teachers list
+  const [teachers, setTeachers] = useState([]);
+  const [loadingTeachers, setLoadingTeachers] = useState(true);
 
   // State
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+
+  // Load teachers on mount
+  useEffect(() => {
+    const loadTeachers = async () => {
+      try {
+        const teachersList = await getAllTeachers();
+        setTeachers(teachersList);
+      } catch (error) {
+        console.error('Error loading teachers:', error);
+      } finally {
+        setLoadingTeachers(false);
+      }
+    };
+    loadTeachers();
+  }, []);
 
   const validateForm = () => {
     const newErrors = {};
@@ -69,7 +89,7 @@ export default function ClassForm({ navigation }) {
         description: description.trim(),
         schedule: schedule,
         expectedStudents: parseInt(expectedStudents) || 20,
-        teacherId: user?.uid || '',
+        teacherId: teacherId || user?.uid || '',
       };
 
       const result = await createClassRecord(classData);
@@ -192,6 +212,17 @@ export default function ClassForm({ navigation }) {
                 onValueChange={setSchedule}
                 placeholder="Select schedule"
                 error={errors.schedule}
+              />
+
+              <CustomPicker
+                label="Assign Teacher (Optional)"
+                value={teacherId}
+                options={[
+                  { value: '', label: 'No teacher assigned' },
+                  ...teachers.map(t => ({ value: t.uid, label: t.name }))
+                ]}
+                onValueChange={setTeacherId}
+                placeholder="Select teacher"
               />
 
               <CustomInput

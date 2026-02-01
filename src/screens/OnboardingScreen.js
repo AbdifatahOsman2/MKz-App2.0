@@ -10,6 +10,7 @@ import {
     Animated,
     StatusBar,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../context/ThemeContext';
@@ -89,6 +90,7 @@ export default function OnboardingScreen() {
     const viewConfig = useRef({ viewAreaCoveragePercentThreshold: 50 }).current;
 
     const scrollToNext = async () => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         if (currentIndex < SLIDES.length - 1) {
             flatListRef.current.scrollToIndex({ index: currentIndex + 1 });
         } else {

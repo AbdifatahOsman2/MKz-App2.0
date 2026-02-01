@@ -447,7 +447,9 @@ export default function AllLessons() {
                   { color: getStatusColorForLesson(lesson) },
                 ]}
               >
-                {formatStatusLabel(lesson.status)}
+                {lesson.homework?.status === 'completed'
+                  ? 'Passed'
+                  : formatStatusLabel(lesson.status)}
               </Text>
             </View>
           )}

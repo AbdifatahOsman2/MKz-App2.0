@@ -13,7 +13,7 @@ import {
   Modal,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -262,6 +262,7 @@ export default function StudentsTab() {
   const { theme } = useTheme();
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
+  const route = useRoute();
   const [students, setStudents] = useState([]);
   const [filteredStudents, setFilteredStudents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -282,6 +283,17 @@ export default function StudentsTab() {
       loadStudents();
     }, [user])
   );
+
+  // Handle filterClassId from route params (e.g., from ClassView)
+  useEffect(() => {
+    const filterClassId = route.params?.filterClassId;
+    if (filterClassId && classesList.length > 0) {
+      const matchedClass = classesList.find(c => c.id === filterClassId);
+      if (matchedClass) {
+        setActiveFilter({ type: 'class', id: filterClassId, name: matchedClass.name });
+      }
+    }
+  }, [route.params?.filterClassId, classesList]);
 
   useEffect(() => {
     filterStudents();

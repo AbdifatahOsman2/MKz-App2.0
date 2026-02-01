@@ -11,6 +11,7 @@ import {
   TextInput,
   Alert,
   KeyboardAvoidingView,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
@@ -528,7 +529,11 @@ export default function BehaviorView() {
 
         {Object.keys(groupedIncidents).length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Shield size={64} color={theme.success} strokeWidth={1.5} />
+            <Image
+              source={require('../../assets/excellent.png')}
+              style={styles.excellentImage}
+              resizeMode="contain"
+            />
             <Text
               style={[
                 styles.emptyTitle,
@@ -1155,6 +1160,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   buttonDisabled: {
-    opacity: 0.6,
+    opacity: 0.7,
+  },
+  excellentImage: {
+    width: 280,
+    height: 280,
+    marginBottom: 16,
   },
 });

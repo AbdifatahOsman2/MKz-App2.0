@@ -249,6 +249,9 @@ export default function Settings() {
               <ChevronRight size={20} color={theme.muted} />
             </TouchableOpacity>
           )}
+
+
+
         </View>
 
         {/* Logout Button */}

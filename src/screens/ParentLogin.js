@@ -14,6 +14,7 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { useNavigation } from '@react-navigation/native';
+import * as Haptics from 'expo-haptics';
 import { collection, query, where, getDocs, doc, setDoc } from 'firebase/firestore';
 import { signInAnonymously, signOut } from 'firebase/auth';
 import { db, auth } from '../services/firebase.js';
@@ -29,6 +30,7 @@ export default function ParentLogin() {
   const [error, setError] = useState('');
 
   const handleLogin = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // Validation
     if (!familyCode) {
       setError('Please enter your family code');
@@ -182,7 +184,10 @@ export default function ParentLogin() {
         {/* Footer */}
         <TouchableOpacity
           style={styles.footerButton}
-          onPress={() => navigation.navigate('StaffLogin')}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            navigation.navigate('StaffLogin');
+          }}
           activeOpacity={0.7}
         >
           <Text style={[theme.typography.caption, { color: theme.muted }]}>

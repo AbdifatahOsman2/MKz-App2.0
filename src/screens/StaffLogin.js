@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { useNavigation } from '@react-navigation/native';
+import * as Haptics from 'expo-haptics';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth } from '../services/firebase.js';
 import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react-native';
@@ -28,6 +29,7 @@ export default function StaffLogin() {
   const [error, setError] = useState('');
 
   const handleLogin = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // Validation
     if (!email || !password) {
       setError('Please enter email and password');
@@ -206,7 +208,10 @@ export default function StaffLogin() {
         {/* Footer */}
         <TouchableOpacity
           style={styles.footerButton}
-          onPress={() => navigation.navigate('ParentLogin')}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            navigation.navigate('ParentLogin');
+          }}
           activeOpacity={0.7}
         >
           <Text style={[theme.typography.caption, { color: theme.muted }]}>

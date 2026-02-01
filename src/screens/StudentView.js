@@ -10,6 +10,7 @@ import {
   Modal,
   Alert,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
@@ -38,8 +39,15 @@ import {
   ChevronRight,
   Edit2,
   Trash2,
+  CheckSquare,
+  Square,
 } from 'lucide-react-native';
-import { getStudentById, getAllClasses, updateStudentRecord } from '../services/firebase.js';
+import {
+  getStudentById,
+  getAllClasses,
+  updateStudentRecord,
+  updateFamilyNameByCode
+} from '../services/firebase.js';
 import { doc, updateDoc, arrayUnion, arrayRemove, getDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../services/firebase.js';
 import { BottomSheetModal } from '../components/modals';
@@ -71,12 +79,14 @@ export default function StudentView() {
   const [editForm, setEditForm] = useState({
     firstName: '',
     lastName: '',
+    familyName: '',
     age: '',
     parentPhone: '',
     schedule: '',
     studyType: '',
     status: '',
   });
+  const [applyToFamily, setApplyToFamily] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useFocusEffect(
@@ -229,9 +239,10 @@ export default function StudentView() {
     try {
       setTransferring(true);
 
-      // Update student's classId
+      // Update student's classId and preserve name field
       await updateStudentRecord(studentId, {
         classId: selectedClassId,
+        name: `${student.firstName || ''} ${student.lastName || ''}`.trim() || student.name,
       });
 
       // Remove from old class if exists
@@ -277,12 +288,15 @@ export default function StudentView() {
     setEditForm({
       firstName: student.firstName || '',
       lastName: student.lastName || '',
+      familyName: student.familyName || '',
       age: student.age?.toString() || '',
       parentPhone: student.parentPhone || '',
       schedule: getDisplayValue(student.schedule, ''),
       studyType: getDisplayValue(student.studyType, 'Quran'),
       status: getDisplayValue(student.status, 'active'),
     });
+    // Reset family checkbox
+    setApplyToFamily(false);
     setEditModalVisible(true);
   };
 
@@ -308,15 +322,28 @@ export default function StudentView() {
     try {
       setSaving(true);
 
+      // Calculate new family code from phone number
+      const phoneDigits = editForm.parentPhone.replace(/\D/g, '');
+      const newFamilyCode = phoneDigits.slice(-4);
+
       await updateStudentRecord(studentId, {
         firstName: editForm.firstName.trim(),
         lastName: editForm.lastName.trim(),
+        familyName: editForm.familyName.trim(),
         age,
         parentPhone: editForm.parentPhone.trim(),
+        familyCode: newFamilyCode,
         schedule: editForm.schedule,
         studyType: editForm.studyType,
         status: editForm.status,
       });
+
+      await loadStudent();
+
+      // Handle Family Name Batch Update if checked
+      if (applyToFamily && student.familyCode && editForm.familyName.trim()) {
+        await updateFamilyNameByCode(student.familyCode, editForm.familyName.trim());
+      }
 
       await loadStudent();
       setEditModalVisible(false);
@@ -399,7 +426,7 @@ export default function StudentView() {
                 <Text style={[theme.typography.h1, { color: theme.primary, flex: 1 }]}>
                   {studentName}
                 </Text>
-                {user?.type === 'admin' && (
+                {isTeacher && (
                   <TouchableOpacity
                     onPress={handleOpenEditModal}
                     style={[
@@ -578,9 +605,8 @@ export default function StudentView() {
           {/* Quran Progress */}
           {getDisplayValue(student.studyType) === 'Quran' && student.quranProgress && (() => {
             const currentSurah = getSurahByNumber(student.quranProgress.currentSurah || 1);
-            const completedCount = student.quranProgress.completedSurahs?.length || 0;
-            const totalSurahs = 114;
-            const progressPercent = Math.round((completedCount / totalSurahs) * 100);
+            const completedSurahs = student.quranProgress.completedSurahs || [];
+            const totalCompleted = completedSurahs.length;
 
             return (
               <View style={[
@@ -619,31 +645,7 @@ export default function StudentView() {
                   </Text>
                 </View>
 
-                <View style={{ marginTop: 8 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <Text style={[theme.typography.body, { color: theme.muted }]}>
-                      Surahs Completed
-                    </Text>
-                    <Text style={[theme.typography.body, { color: theme.success, fontWeight: '700' }]}>
-                      {completedCount} / {totalSurahs}
-                    </Text>
-                  </View>
 
-                  <View style={{ height: 8, backgroundColor: theme.border, borderRadius: 4, overflow: 'hidden' }}>
-                    <View
-                      style={{
-                        height: '100%',
-                        width: `${progressPercent}%`,
-                        backgroundColor: theme.success,
-                        borderRadius: 4
-                      }}
-                    />
-                  </View>
-
-                  <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4, textAlign: 'right' }]}>
-                    {progressPercent}% Complete
-                  </Text>
-                </View>
               </View>
             );
           })()}
@@ -1095,6 +1097,8 @@ export default function StudentView() {
               value={editForm.firstName}
               onChangeText={(text) => setEditForm({ ...editForm, firstName: text })}
               placeholder="Enter first name"
+              returnKeyType="done"
+              inputAccessoryViewID="done_accessory"
               required
             />
 
@@ -1103,8 +1107,70 @@ export default function StudentView() {
               value={editForm.lastName}
               onChangeText={(text) => setEditForm({ ...editForm, lastName: text })}
               placeholder="Enter last name"
+              returnKeyType="done"
+              inputAccessoryViewID="done_accessory"
               required
             />
+
+            <CustomInput
+              label="Family Name"
+              value={editForm.familyName}
+              onChangeText={(text) => setEditForm({ ...editForm, familyName: text })}
+              placeholder="Enter family name"
+              returnKeyType="done"
+              inputAccessoryViewID="done_accessory"
+            />
+
+
+            {/* Family Batch Update Checkbox */}
+            {student.familyCode && (
+              <TouchableOpacity
+                style={[
+                  styles.checkboxContainer,
+                  {
+                    backgroundColor: applyToFamily ? theme.primary + '10' : theme.background,
+                    borderColor: applyToFamily ? theme.primary : theme.border,
+                    borderWidth: 1.5,
+                    padding: 16,
+                    borderRadius: 16,
+                    marginTop: 12,
+                    marginBottom: 16,
+                    shadowColor: theme.shadow,
+                    shadowOffset: { width: 0, height: 2 },
+                    shadowOpacity: 0.05,
+                    shadowRadius: 4,
+                    elevation: 1,
+                  }
+                ]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setApplyToFamily(!applyToFamily);
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: 8,
+                  backgroundColor: applyToFamily ? theme.primary : 'transparent',
+                  borderWidth: applyToFamily ? 0 : 2,
+                  borderColor: applyToFamily ? 'transparent' : theme.muted,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginRight: 14
+                }}>
+                  {applyToFamily && <CheckCircle size={16} color="white" strokeWidth={3} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.checkboxLabel, { color: theme.primary, fontSize: 16, fontWeight: '700', letterSpacing: 0.3 }]}>
+                    Update Entire Family
+                  </Text>
+                  <Text style={{ fontSize: 13, color: theme.muted, marginTop: 4, lineHeight: 18 }}>
+                    Apply this change to all students with family code: <Text style={{ fontWeight: '600', color: theme.primary }}>{student.familyCode}</Text>
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
 
             <CustomInput
               label="Age"
@@ -1112,6 +1178,8 @@ export default function StudentView() {
               onChangeText={(text) => setEditForm({ ...editForm, age: text })}
               placeholder="Enter age"
               keyboardType="number-pad"
+              returnKeyType="done"
+              inputAccessoryViewID="done_accessory"
               required
             />
 
@@ -1121,7 +1189,14 @@ export default function StudentView() {
               onChangeText={(text) => setEditForm({ ...editForm, parentPhone: text })}
               placeholder="Enter parent phone number"
               keyboardType="phone-pad"
+              returnKeyType="done"
+              inputAccessoryViewID="done_accessory"
             />
+            {editForm.parentPhone && editForm.parentPhone.replace(/\D/g, '').length >= 4 && (
+              <Text style={{ fontSize: 12, color: theme.muted, marginTop: 6, marginBottom: 12, fontStyle: 'italic' }}>
+                Family Code will be: <Text style={{ fontWeight: '600', color: theme.primary }}>{editForm.parentPhone.replace(/\D/g, '').slice(-4)}</Text>
+              </Text>
+            )}
 
             <CustomPicker
               label="Schedule"
@@ -1171,7 +1246,7 @@ export default function StudentView() {
           </View>
         </ScrollView>
       </BottomSheetModal>
-    </SafeAreaView>
+    </SafeAreaView >
   );
 }
 

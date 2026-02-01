@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { Settings, BookOpen, Users, GraduationCap, Bell, Shield, Plus, UserPlus, DollarSign, AlertCircle, X, ChevronLeft, ChevronRight, CheckCircle, Download, FileText, Search, Send, Trash2, Activity, Cpu, Server, Database } from 'lucide-react-native';
+import { Settings, BookOpen, Users, GraduationCap, Bell, Shield, Plus, UserPlus, DollarSign, AlertCircle, X, ChevronLeft, ChevronRight, CheckCircle, Download, FileText, Search, Send, Trash2, Activity, Sparkles, Server, Database } from 'lucide-react-native';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db, getFamilyPaidMarks, setFamilyPaidMark, createAnnouncement, getAllAnnouncements, deleteAnnouncement, getAllTeachers, getAllStudents, updateTeacherProfile, deleteTeacher } from '../services/firebase.js';
 import * as Print from 'expo-print';
@@ -79,11 +79,7 @@ export default function AdminHome() {
   };
 
   const handleSystemInsights = () => {
-    setSystemInsightsModalVisible(true);
-    // Auto-generate if empty
-    if (!systemInsightsText) {
-      // Don't auto-generate to save resources/allow user to trigger
-    }
+    navigation.navigate('AIInsights');
   };
 
   const generateAIInsights = async () => {
@@ -636,7 +632,7 @@ ${stats.incidents > 5
 
 
   const handlePayments = () => {
-    setFamiliesReportVisible(true);
+    navigation.navigate('PaymentTracking');
   };
 
   return (
@@ -807,9 +803,9 @@ ${stats.incidents > 5
               activeOpacity={0.7}
             >
               <View style={[styles.actionIcon, { backgroundColor: '#8B5CF6' + '20' }]}>
-                <Cpu size={28} color="#8B5CF6" strokeWidth={2} />
+                <Sparkles size={28} color="#8B5CF6" strokeWidth={2} />
               </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>System Insights</Text>
+              <Text style={[styles.actionLabel, { color: theme.primary }]}>AI Insights</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1024,181 +1020,6 @@ ${stats.incidents > 5
           </View>
         </Modal>
 
-        {/* Families Report Modal */}
-        <Modal
-          visible={familiesReportVisible}
-          animationType="slide"
-          presentationStyle="pageSheet"
-          onRequestClose={() => setFamiliesReportVisible(false)}
-        >
-          <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
-            {/* Modal Header */}
-            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-              <View>
-                <Text style={[styles.modalTitle, { color: theme.primary }]}>Families Report</Text>
-                <Text style={[styles.modalSubtitle, { color: theme.muted }]}>Payment Status Tracking</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
-                onPress={() => setFamiliesReportVisible(false)}
-              >
-                <X size={24} color={theme.primary} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Modal Body */}
-            <View style={styles.modalBody}>
-              {/* Period Selector & Stats */}
-              <View style={[styles.periodCard, { backgroundColor: theme.card }]}>
-                <View style={styles.periodControls}>
-                  <TouchableOpacity
-                    style={[styles.periodButton, { backgroundColor: theme.background }]}
-                    onPress={() => navigatePeriod(-1)}
-                    disabled={paymentPeriod <= MIN_PERIOD}
-                  >
-                    <ChevronLeft size={20} color={paymentPeriod <= MIN_PERIOD ? theme.muted : theme.primary} />
-                  </TouchableOpacity>
-
-                  <View style={styles.periodDisplay}>
-                    <Text style={[styles.periodText, { color: theme.primary }]}>
-                      {formatPeriodDisplay(paymentPeriod)}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={[styles.periodButton, { backgroundColor: theme.background }]}
-                    onPress={() => navigatePeriod(1)}
-                    disabled={paymentPeriod >= MAX_PERIOD}
-                  >
-                    <ChevronRight size={20} color={paymentPeriod >= MAX_PERIOD ? theme.muted : theme.primary} />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Quick Stats */}
-                <View style={[styles.reportStats, { borderTopColor: theme.border }]}>
-                  <View style={styles.reportStatItem}>
-                    <Text style={[styles.statValue, { color: theme.primary }]}>
-                      {getFamiliesData().length}
-                    </Text>
-                    <Text style={[styles.statLabel, { color: theme.muted }]}>Families</Text>
-                  </View>
-                  <View style={styles.reportStatDivider} />
-                  <View style={styles.reportStatItem}>
-                    <Text style={[styles.statValue, { color: theme.secondaryGreen }]}>
-                      {getFamiliesData().filter(f => f.isPaid).length}
-                    </Text>
-                    <Text style={[styles.statLabel, { color: theme.muted }]}>Paid</Text>
-                  </View>
-                  <View style={styles.reportStatDivider} />
-                  <View style={styles.reportStatItem}>
-                    <Text style={[styles.statValue, { color: theme.error }]}>
-                      {getFamiliesData().filter(f => !f.isPaid).length}
-                    </Text>
-                    <Text style={[styles.statLabel, { color: theme.muted }]}>Unpaid</Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* Search Bar */}
-              <View style={[styles.searchContainer, { backgroundColor: theme.card }]}>
-                <Search size={20} color={theme.muted} style={{ marginRight: 10 }} />
-                <TextInput
-                  style={[styles.searchInput, { color: theme.primary }]}
-                  placeholder="Search family or student..."
-                  placeholderTextColor={theme.muted}
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                />
-                {searchQuery ? (
-                  <TouchableOpacity onPress={() => setSearchQuery('')}>
-                    <X size={16} color={theme.muted} />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              {/* List Header */}
-              <View style={styles.listHeader}>
-                <Text style={[styles.listHeaderTitle, { color: theme.primary }]}>Family List</Text>
-                <TouchableOpacity
-                  style={[styles.exportButton, { backgroundColor: theme.secondaryGreen }]}
-                  onPress={handleExport}
-                >
-                  <Download size={16} color="#FFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.exportButtonText}>Export</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Families List */}
-              {loadingStudents ? (
-                <View style={styles.centered}>
-                  <ActivityIndicator size="large" color={theme.secondaryGreen} />
-                </View>
-              ) : (
-                <ScrollView
-                  style={styles.familiesList}
-                  contentContainerStyle={{ paddingBottom: 40 }}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {getFamiliesData().length === 0 ? (
-                    <View style={styles.emptyState}>
-                      <FileText size={48} color={theme.muted} strokeWidth={1} />
-                      <Text style={[styles.emptyStateText, { color: theme.muted }]}>
-                        No families found for this criteria.
-                      </Text>
-                    </View>
-                  ) : (
-                    getFamiliesData().map((family) => (
-                      <View
-                        key={family.familyCode}
-                        style={[
-                          styles.familyCard,
-                          { backgroundColor: theme.card },
-                        ]}
-                      >
-                        <View style={styles.familyInfo}>
-                          <Text style={[styles.familyName, { color: theme.primary }]}>
-                            {family.displayName}
-                          </Text>
-                          <View style={styles.familyCodeBadge}>
-                            <Text style={[styles.familyCode, { color: theme.muted }]}>
-                              {family.familyCode}
-                            </Text>
-                            <Text style={[styles.studentCount, { color: theme.muted }]}>
-                              • {family.studentCount} Student{family.studentCount !== 1 ? 's' : ''}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <TouchableOpacity
-                          style={[
-                            styles.statusButton,
-                            {
-                              backgroundColor: family.isPaid ? theme.secondaryGreen + '15' : theme.error + '15',
-                              borderColor: family.isPaid ? theme.secondaryGreen : theme.error
-                            }
-                          ]}
-                          onPress={() => toggleFamilyPayment(family.familyCode, family.isPaid)}
-                        >
-                          <View style={styles.paidBadge}>
-                            {family.isPaid ? (
-                              <CheckCircle size={14} color={theme.secondaryGreen} style={{ marginRight: 4 }} />
-                            ) : null}
-                            <Text style={[
-                              styles.statusText,
-                              { color: family.isPaid ? theme.secondaryGreen : theme.error }
-                            ]}>
-                              {family.isPaid ? 'PAID' : 'UNPAID'}
-                            </Text>
-                          </View>
-                        </TouchableOpacity>
-                      </View>
-                    ))
-                  )}
-                </ScrollView>
-              )}
-            </View>
-          </View>
-        </Modal>
 
         {/* Teachers List Modal */}
         <Modal

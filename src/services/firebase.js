@@ -125,6 +125,36 @@ export async function joinClassByCode({ joinCode, teacherId }) {
   return { id: classDoc.id, ...classData };
 }
 
+// Update all students in a family
+export const updateFamilyNameByCode = async (familyCode, newFamilyName) => {
+  if (!familyCode || !newFamilyName) return;
+
+  try {
+    const q = query(
+      collection(db, 'students'),
+      where('familyCode', '==', familyCode)
+    );
+    const snapshot = await getDocs(q);
+
+    // Using batch for atomic updates
+    const batch = writeBatch(db);
+
+    snapshot.docs.forEach((docSnap) => {
+      const studentRef = doc(db, 'students', docSnap.id);
+      batch.update(studentRef, {
+        familyName: newFamilyName,
+        updatedAt: serverTimestamp()
+      });
+    });
+
+    await batch.commit();
+    return true;
+  } catch (error) {
+    console.error('Error updating family name:', error);
+    throw error;
+  }
+};
+
 export async function getTeacherClasses(teacherId) {
   // Get classes where teacher is the primary owner
   const ownedQuery = query(collection(db, "classes"), where("teacherId", "==", teacherId));

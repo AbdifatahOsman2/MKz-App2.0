@@ -55,6 +55,8 @@ import Help from './src/screens/Help';
 import Rules from './src/screens/Rules';
 import MadrasahRules from './src/screens/MadrasahRules';
 import HelpSupport from './src/screens/HelpSupport';
+import AIInsights from './src/screens/AIInsights';
+import PaymentTracking from './src/screens/PaymentTracking';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -188,7 +190,11 @@ const AppContent = () => {
               <Stack.Screen name="BehaviorView" component={BehaviorView} />
               <Stack.Screen name="BehaviorHistory" component={BehaviorHistory} />
               {user.type === 'admin' && (
-                <Stack.Screen name="BehaviorSettings" component={BehaviorSettings} />
+                <>
+                  <Stack.Screen name="BehaviorSettings" component={BehaviorSettings} />
+                  <Stack.Screen name="AIInsights" component={AIInsights} />
+                  <Stack.Screen name="PaymentTracking" component={PaymentTracking} />
+                </>
               )}
               <Stack.Screen name="Help" component={Help} />
               <Stack.Screen name="Rules" component={Rules} />

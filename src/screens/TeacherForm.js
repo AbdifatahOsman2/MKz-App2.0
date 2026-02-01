@@ -1,4 +1,4 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import {
   View,
   Text,
@@ -13,9 +13,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { CustomInput } from '../components/form/CustomInput';
+import { CustomPicker } from '../components/form/CustomPicker';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
-import { ChevronLeft, CheckCircle, UserPlus, User, Mail, Phone, BookOpen } from 'lucide-react-native';
-import { createTeacherAccount } from '../services/firebase.js';
+import { ChevronLeft, CheckCircle, UserPlus, User, Mail, Phone, BookOpen, Plus, Users } from 'lucide-react-native';
+import { createTeacherAccount, getAllClasses, createClassRecord } from '../services/firebase.js';
+import { doc, updateDoc } from 'firebase/firestore';
+import { db } from '../services/firebase.js';
 
 export default function TeacherForm({ navigation }) {
   const { theme } = useTheme();
@@ -27,6 +30,33 @@ export default function TeacherForm({ navigation }) {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [specialization, setSpecialization] = useState('');
+
+  // Class assignment
+  const [classOption, setClassOption] = useState('skip'); // 'existing', 'new', 'skip'
+  const [selectedClassId, setSelectedClassId] = useState('');
+  const [newClassName, setNewClassName] = useState('');
+  const [newClassDescription, setNewClassDescription] = useState('');
+  const [newClassSchedule, setNewClassSchedule] = useState('morning');
+  const [newClassExpectedStudents, setNewClassExpectedStudents] = useState('20');
+
+  // Classes list
+  const [classes, setClasses] = useState([]);
+  const [loadingClasses, setLoadingClasses] = useState(true);
+
+  // Load classes on mount
+  useEffect(() => {
+    const loadClasses = async () => {
+      try {
+        const classesList = await getAllClasses();
+        setClasses(classesList);
+      } catch (error) {
+        console.error('Error loading classes:', error);
+      } finally {
+        setLoadingClasses(false);
+      }
+    };
+    loadClasses();
+  }, []);
 
   // State
   const [errors, setErrors] = useState({});
@@ -52,6 +82,14 @@ export default function TeacherForm({ navigation }) {
       newErrors.phone = 'Please enter a valid phone number';
     }
 
+    // Class assignment validation
+    if (classOption === 'existing' && !selectedClassId) {
+      newErrors.selectedClassId = 'Please select a class';
+    }
+    if (classOption === 'new' && !newClassName.trim()) {
+      newErrors.newClassName = 'Please enter a class name';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -74,10 +112,43 @@ export default function TeacherForm({ navigation }) {
       };
 
       const result = await createTeacherAccount(teacherData);
+      const teacherUid = result.uid;
+
+      // Handle class assignment
+      let classJoinCode = null;
+      if (classOption === 'new') {
+        // Create new class and assign teacher
+        const classData = {
+          name: newClassName.trim(),
+          description: newClassDescription.trim(),
+          schedule: newClassSchedule,
+          expectedStudents: parseInt(newClassExpectedStudents) || 20,
+          teacherId: teacherUid,
+        };
+        const classResult = await createClassRecord(classData);
+        classJoinCode = classResult.joinCode;
+      } else if (classOption === 'existing') {
+        // Update existing class with teacher
+        const selectedClass = classes.find(c => c.id === selectedClassId);
+        if (selectedClass) {
+          // Update class teacherId via firebase
+          await updateDoc(doc(db, 'classes', selectedClassId), {
+            teacherId: teacherUid,
+          });
+        }
+      }
+
+      let successMessage = `Teacher account created successfully!\n\nEmail: ${teacherData.email}\nPassword: ${teacherData.password}`;
+      if (classOption === 'new') {
+        successMessage += `\n\nClass "${newClassName}" created!\nJoin Code: ${classJoinCode}`;
+      } else if (classOption === 'existing') {
+        const className = classes.find(c => c.id === selectedClassId)?.name || 'class';
+        successMessage += `\n\nAssigned to: ${className}`;
+      }
 
       Alert.alert(
         'Success',
-        `Teacher account created successfully!\n\nEmail: ${teacherData.email}\nPassword: ${teacherData.password}`,
+        successMessage,
         [
           { text: 'OK', onPress: () => navigation.goBack() }
         ]
@@ -246,6 +317,90 @@ export default function TeacherForm({ navigation }) {
                   <Text style={[styles.errorText, { color: theme.error }]}>{errors.phone}</Text>
                 )}
               </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Class Assignment Section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: theme.muted }]}>CLASS ASSIGNMENT (OPTIONAL)</Text>
+          <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
+            <View style={styles.sectionHeader}>
+              <View style={[styles.sectionIconContainer, { backgroundColor: theme.info + '15' }]}>
+                <Users size={18} color={theme.info} strokeWidth={2} />
+              </View>
+              <Text style={[styles.sectionTitle, { color: theme.primary }]}>Assign to Class</Text>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <CustomPicker
+                label="Class Assignment"
+                value={classOption}
+                options={[
+                  { value: 'skip', label: 'Skip for now' },
+                  { value: 'existing', label: 'Assign to existing class' },
+                  { value: 'new', label: 'Create new class' },
+                ]}
+                onValueChange={setClassOption}
+              />
+
+              {classOption === 'existing' && (
+                <CustomPicker
+                  label="Select Class"
+                  value={selectedClassId}
+                  options={classes.map(c => ({ value: c.id, label: c.name }))}
+                  onValueChange={setSelectedClassId}
+                  placeholder="Choose a class"
+                  error={errors.selectedClassId}
+                />
+              )}
+
+              {classOption === 'new' && (
+                <>
+                  <View style={[styles.newClassHeader, { backgroundColor: theme.primary + '08', borderColor: theme.primary + '20' }]}>
+                    <Plus size={16} color={theme.primary} />
+                    <Text style={[styles.newClassHeaderText, { color: theme.primary }]}>New Class Details</Text>
+                  </View>
+
+                  <CustomInput
+                    label="Class Name"
+                    value={newClassName}
+                    onChangeText={setNewClassName}
+                    placeholder="e.g., Quran Level 1"
+                    error={errors.newClassName}
+                    inputAccessoryViewID="done_accessory"
+                  />
+
+                  <CustomInput
+                    label="Description (Optional)"
+                    value={newClassDescription}
+                    onChangeText={setNewClassDescription}
+                    placeholder="Brief description..."
+                    multiline
+                    inputAccessoryViewID="done_accessory"
+                  />
+
+                  <CustomPicker
+                    label="Schedule"
+                    value={newClassSchedule}
+                    options={[
+                      { value: 'morning', label: 'Morning' },
+                      { value: 'afternoon', label: 'Afternoon' },
+                      { value: 'weekend', label: 'Weekend' },
+                    ]}
+                    onValueChange={setNewClassSchedule}
+                  />
+
+                  <CustomInput
+                    label="Expected Students"
+                    value={newClassExpectedStudents}
+                    onChangeText={setNewClassExpectedStudents}
+                    placeholder="20"
+                    keyboardType="number-pad"
+                    inputAccessoryViewID="done_accessory"
+                  />
+                </>
+              )}
             </View>
           </View>
         </View>
@@ -444,5 +599,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '500',
     marginTop: 6,
+  },
+  // New Class Header
+  newClassHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 8,
+    marginBottom: 8,
+  },
+  newClassHeaderText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

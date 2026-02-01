@@ -378,13 +378,20 @@ export default function ClassView() {
           </Text>
 
           <View style={styles.statsGrid}>
-            <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
+            <TouchableOpacity
+              style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
+              onPress={() => navigation.navigate('MainTabs', {
+                screen: 'Students',
+                params: { filterClassId: classId }
+              })}
+              activeOpacity={0.7}
+            >
               <View style={[styles.statIcon, { backgroundColor: theme.success + '15' }]}>
                 <Users size={24} color={theme.success} />
               </View>
               <Text style={[styles.statNumber, { color: theme.success }]}>{enrolledCount}</Text>
               <Text style={[styles.statLabel, { color: theme.muted }]}>Enrolled</Text>
-            </View>
+            </TouchableOpacity>
 
             <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
               <View style={[styles.statIcon, { backgroundColor: theme.info + '15' }]}>

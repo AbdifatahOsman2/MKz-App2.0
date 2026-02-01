@@ -2,7 +2,7 @@ export default {
   expo: {
     name: "Alrahma Academy",
     slug: "mkz",
-    version: "3.0.0",
+    version: "3.0.1",
     orientation: "portrait",
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
@@ -42,7 +42,7 @@ export default {
       geminiApiKey: process.env.GEMINI_API_KEY || ""
     },
     owner: "hygalac",
-    runtimeVersion: "3.0.0",
+    runtimeVersion: "3.0.1",
     updates: {
       url: "https://u.expo.dev/16b53029-08fb-4d52-9373-d9cd3059c432"
     }

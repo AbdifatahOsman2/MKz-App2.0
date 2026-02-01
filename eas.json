@@ -11,7 +11,9 @@
     "preview": {
       "distribution": "internal"
     },
-    "production": {}
+    "production": {
+      "node": "20.18.3"
+    }
   },
   "submit": {
     "production": {

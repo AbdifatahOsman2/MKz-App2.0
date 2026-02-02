@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Platform,
   Animated,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
@@ -26,7 +27,7 @@ import {
   XCircle,
   BookOpen,
 } from 'lucide-react-native';
-import { getStudentById, updateSpecificLesson } from '../services/firebase.js';
+import { getStudentById, updateSpecificLesson, deleteStudentLesson } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import { formatLessonForDisplay } from '../utils/quranData';
 
@@ -249,6 +250,31 @@ export default function AllLessons() {
     }
   };
 
+  // Handle lesson deletion with confirmation
+  const handleDeleteLesson = async (lesson) => {
+    Alert.alert(
+      'Delete Lesson',
+      'Are you sure you want to delete this lesson? This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteStudentLesson(studentId, lesson);
+              // Reload student data to reflect deletion
+              await loadStudent();
+            } catch (error) {
+              console.error('Error deleting lesson:', error);
+              Alert.alert('Error', 'Failed to delete lesson. Please try again.');
+            }
+          }
+        }
+      ]
+    );
+  };
+
   // Animated homework section component with fade effect
   const AnimatedHomeworkSection = ({ lesson, index }) => {
     const fadeAnim = useRef(new Animated.Value(1)).current;
@@ -405,6 +431,16 @@ export default function AllLessons() {
           },
         ]}
       >
+        {/* Delete Button - Top Right (teachers/admins only) */}
+        {!isParent && (
+          <TouchableOpacity
+            style={styles.deleteButton}
+            onPress={() => handleDeleteLesson(lesson)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <X size={16} color={theme.error} strokeWidth={2} />
+          </TouchableOpacity>
+        )}
         {/* Type Badge */}
         <View style={[styles.typeBadge, { backgroundColor: lessonColor + '15' }]}>
           {lesson.type === 'Quran' ? (
@@ -688,6 +724,19 @@ const styles = StyleSheet.create({
   lessonCard: {
     borderRadius: 16,
     padding: 20,
+    position: 'relative',
+  },
+  deleteButton: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 59, 48, 0.1)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
   },
   typeBadge: {
     flexDirection: 'row',

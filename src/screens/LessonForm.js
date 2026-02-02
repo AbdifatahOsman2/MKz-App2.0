@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  TextInput,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,7 +18,7 @@ import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { CustomSwitch } from '../components/form/CustomSwitch';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
-import { User, BookOpen, AlertCircle, CheckCircle, ChevronLeft, Check, FileText, Calendar, ClipboardList, Award, TrendingUp } from 'lucide-react-native';
+import { User, BookOpen, AlertCircle, CheckCircle, ChevronLeft, ChevronDown, Check, FileText, Calendar, ClipboardList, Award, TrendingUp, Edit2 } from 'lucide-react-native';
 import { getStudentById, updateStudentLessons, updateStudentRecord } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import {
@@ -78,7 +79,8 @@ export default function LessonForm({ route, navigation }) {
   const [selectedSurah, setSelectedSurah] = useState(null);
   const [fromAyah, setFromAyah] = useState('');
   const [toAyah, setToAyah] = useState('');
-  const [memorizationStatus, setMemorizationStatus] = useState('');
+  const [memorizationStatus, setMemorizationStatus] = useState('passed'); // Default to passed
+  const [showAdvancedForm, setShowAdvancedForm] = useState(false); // Collapsible form
 
   // Shared fields
   const [teacherNotes, setTeacherNotes] = useState('');
@@ -107,6 +109,33 @@ export default function LessonForm({ route, navigation }) {
       handleArabicAutoFill();
     }
   }, [previousLesson, lessonType]);
+
+  // Auto-enable homework when status is 'homework'
+  useEffect(() => {
+    if (memorizationStatus === 'homework') {
+      setHomeworkEnabled(true);
+      setHomeworkType('Memorization');
+
+      // Calculate due date: next day, or Saturday if Sunday
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(0, 0, 0, 0);
+
+      if (tomorrow.getDay() === 0) { // Sunday
+        tomorrow.setDate(tomorrow.getDate() + 6); // Move to next Saturday
+      }
+
+      setSelectedDate(tomorrow);
+      const isoDate = tomorrow.toISOString().split('T')[0];
+      setHomeworkDueDate(isoDate);
+
+      // Set placeholder details with formatted date
+      const formattedDate = tomorrow.toLocaleDateString('en-US', {
+        month: '2-digit', day: '2-digit', year: 'numeric'
+      });
+      setHomeworkDetails(`Lesson due on ${formattedDate}`);
+    }
+  }, [memorizationStatus]);
 
   const loadStudent = async () => {
     try {
@@ -608,50 +637,98 @@ export default function LessonForm({ route, navigation }) {
             {/* Quran Section */}
             {lessonType === 'Quran' && (
               <View style={styles.fieldGroup}>
-                <CustomPicker
-                  label="Surah"
-                  value={selectedSurah}
-                  options={surahOptions}
-                  onValueChange={setSelectedSurah}
-                  placeholder="Select surah"
-                  error={errors.surah}
-                />
-
-                <View style={styles.ayahRow}>
-                  <View style={styles.ayahField}>
-                    <CustomInput
-                      label="From Ayah"
-                      value={fromAyah}
-                      onChangeText={setFromAyah}
-                      placeholder="1"
-                      keyboardType="number-pad"
-                      error={errors.fromAyah}
-                      inputAccessoryViewID="done_accessory"
+                {/* Summary Card - Collapsed View with inline To Ayah */}
+                {!showAdvancedForm ? (
+                  <View style={[styles.lessonSummaryCard, { backgroundColor: theme.secondaryGreen + '10', borderColor: theme.secondaryGreen + '30' }]}>
+                    <View style={styles.summaryRow}>
+                      <View style={styles.summaryContent}>
+                        <Text style={[styles.summaryLabel, { color: theme.muted }]}>SURAH & START</Text>
+                        <Text style={[styles.summaryValue, { color: theme.primary }]}>
+                          {selectedSurah ? `${getSurahByNumber(selectedSurah)?.name || 'Unknown'}, Ayah ${fromAyah || '1'}` : 'Select surah'}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={[styles.editButton, { backgroundColor: theme.primary + '10' }]}
+                        onPress={() => setShowAdvancedForm(true)}
+                      >
+                        <Edit2 size={14} color={theme.primary} strokeWidth={2} />
+                      </TouchableOpacity>
+                    </View>
+                    <View style={[styles.toAyahInline, { borderTopColor: theme.border }]}>
+                      <Text style={[styles.toAyahLabel, { color: theme.muted }]}>TO AYAH</Text>
+                      <TextInput
+                        style={[styles.toAyahInput, {
+                          backgroundColor: theme.card,
+                          color: theme.primary,
+                          borderColor: errors.toAyah ? theme.error : theme.border
+                        }]}
+                        value={toAyah}
+                        onChangeText={setToAyah}
+                        placeholder="?"
+                        placeholderTextColor={theme.muted}
+                        keyboardType="number-pad"
+                        maxLength={3}
+                      />
+                    </View>
+                  </View>
+                ) : (
+                  /* Expanded Form */
+                  <>
+                    <CustomPicker
+                      label="Surah"
+                      value={selectedSurah}
+                      options={surahOptions}
+                      onValueChange={setSelectedSurah}
+                      placeholder="Select surah"
+                      error={errors.surah}
                     />
-                  </View>
-                  <View style={styles.ayahDivider}>
-                    <View style={[styles.ayahConnector, { backgroundColor: theme.border }]} />
-                  </View>
-                  <View style={styles.ayahField}>
-                    <CustomInput
-                      label="To Ayah"
-                      value={toAyah}
-                      onChangeText={setToAyah}
-                      placeholder="7"
-                      keyboardType="number-pad"
-                      error={errors.toAyah}
-                      inputAccessoryViewID="done_accessory"
-                    />
-                  </View>
-                </View>
 
-                {errors.ayahRange && (
-                  <View style={[styles.errorContainer, { backgroundColor: theme.error + '10', borderLeftColor: theme.error }]}>
-                    <AlertCircle size={14} color={theme.error} />
-                    <Text style={[styles.errorText, { color: theme.error }]}>
-                      {errors.ayahRange}
-                    </Text>
-                  </View>
+                    <View style={styles.ayahRow}>
+                      <View style={styles.ayahField}>
+                        <CustomInput
+                          label="From Ayah"
+                          value={fromAyah}
+                          onChangeText={setFromAyah}
+                          placeholder="1"
+                          keyboardType="number-pad"
+                          error={errors.fromAyah}
+                          inputAccessoryViewID="done_accessory"
+                        />
+                      </View>
+                      <View style={styles.ayahDivider}>
+                        <View style={[styles.ayahConnector, { backgroundColor: theme.border }]} />
+                      </View>
+                      <View style={styles.ayahField}>
+                        <CustomInput
+                          label="To Ayah"
+                          value={toAyah}
+                          onChangeText={setToAyah}
+                          placeholder="7"
+                          keyboardType="number-pad"
+                          error={errors.toAyah}
+                          inputAccessoryViewID="done_accessory"
+                        />
+                      </View>
+                    </View>
+
+                    {errors.ayahRange && (
+                      <View style={[styles.errorContainer, { backgroundColor: theme.error + '10', borderLeftColor: theme.error }]}>
+                        <AlertCircle size={14} color={theme.error} />
+                        <Text style={[styles.errorText, { color: theme.error }]}>
+                          {errors.ayahRange}
+                        </Text>
+                      </View>
+                    )}
+
+                    {/* Collapse button */}
+                    <TouchableOpacity
+                      style={[styles.collapseButton, { borderColor: theme.border }]}
+                      onPress={() => setShowAdvancedForm(false)}
+                    >
+                      <ChevronDown size={16} color={theme.muted} style={{ transform: [{ rotate: '180deg' }] }} />
+                      <Text style={[styles.collapseButtonText, { color: theme.muted }]}>Hide Details</Text>
+                    </TouchableOpacity>
+                  </>
                 )}
 
                 <CustomPicker
@@ -667,115 +744,129 @@ export default function LessonForm({ route, navigation }) {
           </View>
         </View>
 
-        {/* Notes Section */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>TEACHER NOTES</Text>
-          <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-            <View style={styles.sectionHeader}>
-              <View style={[styles.sectionIconContainer, { backgroundColor: theme.warning + '15' }]}>
-                <FileText size={18} color={theme.warning} strokeWidth={2} />
-              </View>
-              <Text style={[styles.sectionTitle, { color: theme.primary }]}>Notes & Comments</Text>
-            </View>
-            <CustomInput
-              value={teacherNotes}
-              onChangeText={setTeacherNotes}
-              placeholder="Add observations, feedback, or comments..."
-              multiline
-              inputAccessoryViewID="done_accessory"
-            />
-          </View>
-        </View>
-
-        {/* Homework Section */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>HOMEWORK ASSIGNMENT</Text>
-          <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-            <View style={styles.sectionHeader}>
-              <View style={[styles.sectionIconContainer, { backgroundColor: theme.info + '15' }]}>
-                <Calendar size={18} color={theme.info} strokeWidth={2} />
-              </View>
-              <Text style={[styles.sectionTitle, { color: theme.primary }]}>Homework</Text>
-            </View>
-
-            <CustomSwitch
-              label="Assign Homework"
-              value={homeworkEnabled}
-              onValueChange={setHomeworkEnabled}
-            />
-
-            {homeworkEnabled && (
-              <View style={styles.homeworkFields}>
-                <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.info + '10', borderLeftColor: theme.info }]}>
-                  <CheckCircle size={14} color={theme.info} />
-                  <Text style={[styles.homeworkActiveText, { color: theme.info }]}>
-                    Homework is enabled for this lesson
-                  </Text>
+        {/* Homework Section - Hidden when status is 'passed' */}
+        {memorizationStatus !== 'passed' && (
+          <View style={styles.section}>
+            <Text style={[styles.sectionLabel, { color: theme.muted }]}>HOMEWORK ASSIGNMENT</Text>
+            <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
+              <View style={styles.sectionHeader}>
+                <View style={[styles.sectionIconContainer, { backgroundColor: theme.info + '15' }]}>
+                  <Calendar size={18} color={theme.info} strokeWidth={2} />
                 </View>
+                <Text style={[styles.sectionTitle, { color: theme.primary }]}>Homework</Text>
+              </View>
 
-                <CustomPicker
-                  label="Homework Type"
-                  value={homeworkType}
-                  options={HOMEWORK_TYPES}
-                  onValueChange={setHomeworkType}
-                  placeholder="Select type"
-                  error={errors.homeworkType}
-                />
+              <CustomSwitch
+                label="Assign Homework"
+                value={homeworkEnabled}
+                onValueChange={setHomeworkEnabled}
+              />
 
-                <CustomInput
-                  label="Assignment Details"
-                  value={homeworkDetails}
-                  onChangeText={setHomeworkDetails}
-                  placeholder="Describe what the student should practice..."
-                  multiline
-                  error={errors.homeworkDetails}
-                  inputAccessoryViewID="done_accessory"
-                />
-
-                {/* Date Picker Field */}
-                <View style={styles.datePickerContainer}>
-                  <Text style={[styles.label, { color: theme.primary }]}>Due Date *</Text>
-                  <TouchableOpacity
-                    style={[styles.datePickerButton, {
-                      backgroundColor: theme.card,
-                      borderColor: errors.homeworkDueDate ? theme.error : theme.border,
-                    }]}
-                    onPress={() => setShowDatePicker(true)}
-                  >
-                    <Calendar size={20} color={theme.primary} />
-                    <Text style={[styles.datePickerText, { color: homeworkDueDate ? theme.primary : theme.muted }]}>
-                      {homeworkDueDate || 'Select due date'}
+              {homeworkEnabled && (
+                <View style={styles.homeworkFields}>
+                  <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.info + '10', borderLeftColor: theme.info }]}>
+                    <CheckCircle size={14} color={theme.info} />
+                    <Text style={[styles.homeworkActiveText, { color: theme.info }]}>
+                      Homework is enabled for this lesson
                     </Text>
-                  </TouchableOpacity>
-                  {errors.homeworkDueDate && (
-                    <Text style={[styles.errorText, { color: theme.error }]}>
-                      {errors.homeworkDueDate}
-                    </Text>
+                  </View>
+
+                  <CustomPicker
+                    label="Homework Type"
+                    value={homeworkType}
+                    options={HOMEWORK_TYPES}
+                    onValueChange={setHomeworkType}
+                    placeholder="Select type"
+                    error={errors.homeworkType}
+                  />
+
+                  <CustomInput
+                    label="Assignment Details"
+                    value={homeworkDetails}
+                    onChangeText={setHomeworkDetails}
+                    placeholder="Describe what the student should practice..."
+                    multiline
+                    error={errors.homeworkDetails}
+                    inputAccessoryViewID="done_accessory"
+                  />
+
+                  {/* Date Picker Field */}
+                  <View style={styles.datePickerContainer}>
+                    <Text style={[styles.label, { color: theme.primary }]}>Due Date *</Text>
+                    <TouchableOpacity
+                      style={[styles.datePickerButton, {
+                        backgroundColor: theme.card,
+                        borderColor: errors.homeworkDueDate ? theme.error : theme.border,
+                      }]}
+                      onPress={() => setShowDatePicker(true)}
+                    >
+                      <Calendar size={20} color={theme.primary} />
+                      <Text style={[styles.datePickerText, { color: homeworkDueDate ? theme.primary : theme.muted }]}>
+                        {homeworkDueDate || 'Select due date'}
+                      </Text>
+                    </TouchableOpacity>
+                    {errors.homeworkDueDate && (
+                      <Text style={[styles.errorText, { color: theme.error }]}>
+                        {errors.homeworkDueDate}
+                      </Text>
+                    )}
+                  </View>
+
+                  {/* Date Picker - iOS with Done Button */}
+                  {showDatePicker && Platform.OS === 'ios' && (
+                    <View style={[styles.datePickerWrapper, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                      <View style={[styles.datePickerHeader, { borderBottomColor: theme.border }]}>
+                        <TouchableOpacity onPress={() => setShowDatePicker(false)}>
+                          <Text style={[styles.datePickerDoneText, { color: theme.primary }]}>Done</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <DateTimePicker
+                        value={selectedDate}
+                        mode="date"
+                        display="spinner"
+                        themeVariant={theme.isDark ? 'dark' : 'light'}
+                        onChange={(event, date) => {
+                          if (date) {
+                            setSelectedDate(date);
+                            const formatted = date.toISOString().split('T')[0];
+                            setHomeworkDueDate(formatted);
+                          }
+                        }}
+                        minimumDate={(() => {
+                          const today = new Date();
+                          today.setHours(0, 0, 0, 0);
+                          return today;
+                        })()}
+                      />
+                    </View>
+                  )}
+
+                  {/* Date Picker - Android */}
+                  {showDatePicker && Platform.OS === 'android' && (
+                    <DateTimePicker
+                      value={selectedDate}
+                      mode="date"
+                      display="default"
+                      onChange={(event, date) => {
+                        setShowDatePicker(false);
+                        if (date) {
+                          setSelectedDate(date);
+                          const formatted = date.toISOString().split('T')[0];
+                          setHomeworkDueDate(formatted);
+                        }
+                      }}
+                      minimumDate={(() => {
+                        const today = new Date();
+                        today.setHours(0, 0, 0, 0);
+                        return today;
+                      })()}
+                    />
                   )}
                 </View>
-
-                {/* Date Picker Modal */}
-                {showDatePicker && (
-                  <DateTimePicker
-                    value={selectedDate}
-                    mode="date"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    onChange={(event, date) => {
-                      setShowDatePicker(Platform.OS === 'ios');
-                      if (date) {
-                        setSelectedDate(date);
-                        // Format as YYYY-MM-DD
-                        const formatted = date.toISOString().split('T')[0];
-                        setHomeworkDueDate(formatted);
-                      }
-                    }}
-                    minimumDate={new Date()} // Can't select past dates
-                  />
-                )}
-              </View>
-            )}
+              )}
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Complete Button */}
         <TouchableOpacity
@@ -1052,6 +1143,97 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     marginBottom: 4,
+  },
+  // Date Picker iOS Wrapper
+  datePickerWrapper: {
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  datePickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  datePickerDoneText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  // Collapsible Summary Card
+  lessonSummaryCard: {
+    flexDirection: 'column',
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    marginBottom: 16,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  summaryContent: {
+    flex: 1,
+  },
+  summaryLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  summaryValue: {
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  editButton: {
+    padding: 10,
+    borderRadius: 8,
+  },
+  editButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  toAyahInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+  },
+  toAyahLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  toAyahInput: {
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+    width: 70,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    borderWidth: 1.5,
+  },
+  collapseButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    marginTop: 12,
+    gap: 6,
+  },
+  collapseButtonText: {
+    fontSize: 13,
+    fontWeight: '500',
   },
   // Complete Button
   completeButton: {

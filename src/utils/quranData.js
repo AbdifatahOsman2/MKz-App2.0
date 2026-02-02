@@ -391,10 +391,16 @@ export const getNextAyah = (currentSurah, currentAyah) => {
   const surah = getSurahByNumber(currentSurah);
   if (!surah) return null;
 
-  // If at end of surah, move to next surah
+  // If at end of surah, move to next surah in memorization order
   if (currentAyah >= surah.ayahCount) {
-    const nextSurah = getSurahByNumber(currentSurah + 1);
-    return nextSurah ? { surah: nextSurah.number, ayah: 1 } : null;
+    const order = getMemorizationOrder();
+    const currentIndex = order.indexOf(currentSurah);
+
+    // If not found in order or at end, return null
+    if (currentIndex === -1 || currentIndex >= order.length - 1) return null;
+
+    const nextSurahNum = order[currentIndex + 1];
+    return { surah: nextSurahNum, ayah: 1 };
   }
 
   // Otherwise, next ayah in same surah

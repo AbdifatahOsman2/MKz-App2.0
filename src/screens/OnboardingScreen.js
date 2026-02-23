@@ -15,38 +15,15 @@ import { useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../context/ThemeContext';
 import { ArrowRight, Check } from 'lucide-react-native';
+import { useTranslation } from 'react-i18next';
 
 const { width, height } = Dimensions.get('window');
 
-const SLIDES = [
-    {
-        id: '1',
-        title: 'Welcome to\nAlrahma Academy',
-        subtitle: 'Connecting Parents, Teachers & Students',
-        description: 'A unified platform to track progress, attendance, and nurture Islamic education together.',
-        image: require('../../assets/onboardingImages/WelcomeScreen.png'),
-    },
-    {
-        id: '2',
-        title: 'Follow Their\nJourney',
-        subtitle: 'Monitor Quran & Arabic Progress',
-        description: 'Stay updated with daily lesson tracking, memorization milestones, and behavior reports in real-time.',
-        image: require('../../assets/onboardingImages/TrackAndImprove.png'),
-    },
-    {
-        id: '3',
-        title: 'Bridge the\nGap',
-        subtitle: 'Seamless Communication',
-        description: 'Direct updates from teachers, instant class announcements, and a shared calendar for all important dates.',
-        image: require('../../assets/onboardingImages/StayConnected.png'),
-    },
-    {
-        id: '4',
-        title: 'Bismillah\nLet\'s Begin',
-        subtitle: 'Join our Community',
-        description: 'Empowering the next generation with knowledge and strong character.',
-        image: require('../../assets/onboardingImages/GetStarted.png'),
-    },
+const SLIDE_IMAGES = [
+    require('../../assets/onboardingImages/WelcomeScreen.png'),
+    require('../../assets/onboardingImages/TrackAndImprove.png'),
+    require('../../assets/onboardingImages/StayConnected.png'),
+    require('../../assets/onboardingImages/GetStarted.png'),
 ];
 
 const Slide = ({ item, theme }) => {
@@ -77,9 +54,17 @@ const Slide = ({ item, theme }) => {
 export default function OnboardingScreen() {
     const { theme } = useTheme();
     const navigation = useNavigation();
+    const { t } = useTranslation();
     const [currentIndex, setCurrentIndex] = useState(0);
     const scrollX = useRef(new Animated.Value(0)).current;
     const flatListRef = useRef(null);
+
+    const SLIDES = [
+        { id: '1', title: t('onboarding.slide1Title'), subtitle: t('onboarding.slide1Subtitle'), description: t('onboarding.slide1Desc'), image: SLIDE_IMAGES[0] },
+        { id: '2', title: t('onboarding.slide2Title'), subtitle: t('onboarding.slide2Subtitle'), description: t('onboarding.slide2Desc'), image: SLIDE_IMAGES[1] },
+        { id: '3', title: t('onboarding.slide3Title'), subtitle: t('onboarding.slide3Subtitle'), description: t('onboarding.slide3Desc'), image: SLIDE_IMAGES[2] },
+        { id: '4', title: t('onboarding.slide4Title'), subtitle: t('onboarding.slide4Subtitle'), description: t('onboarding.slide4Desc'), image: SLIDE_IMAGES[3] },
+    ];
 
     const viewableItemsChanged = useRef(({ viewableItems }) => {
         if (viewableItems && viewableItems.length > 0) {
@@ -177,7 +162,7 @@ export default function OnboardingScreen() {
                     activeOpacity={0.8}
                 >
                     {currentIndex === SLIDES.length - 1 ? (
-                        <Text style={[styles.buttonText, { color: theme.white }]}>Get Started</Text>
+                        <Text style={[styles.buttonText, { color: theme.white }]}>{t('onboarding.getStarted')}</Text>
                     ) : (
                         <ArrowRight size={24} color={theme.white} />
                     )}

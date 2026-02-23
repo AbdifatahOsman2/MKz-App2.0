@@ -321,6 +321,15 @@ export const deleteStudent = async (studentId, classId) => {
       }
     }
 
+    // Delete associated behavior incidents
+    const incidentsRef = collection(db, 'behaviorIncidents');
+    const incidentsQuery = query(incidentsRef, where('studentId', '==', studentId));
+    const incidentsSnapshot = await getDocs(incidentsQuery);
+
+    incidentsSnapshot.docs.forEach((incidentDoc) => {
+      batch.delete(incidentDoc.ref);
+    });
+
     // Commit all changes atomically
     await batch.commit();
 
@@ -616,12 +625,11 @@ export const updateSpecificLesson = async (studentId, targetLesson, updates) => 
         };
 
         // If status is being updated, also update the content to reflect the new status
-        if (updates.status && lesson.type === 'Quran') {
-          // Parse the existing content and update the status part
+        // Only for legacy string content format
+        if (updates.status && lesson.type === 'Quran' && typeof lesson.content === 'string') {
           const contentMatch = lesson.content.match(/^(.*)\((.+)\)$/);
           if (contentMatch) {
             const baseContent = contentMatch[1].trim();
-            // Map new status to content status
             const statusMap = {
               'completed': 'passed',
               'pending': 'in progress',
@@ -691,12 +699,82 @@ export const getAllStudents = async () => {
   }
 };
 
+/**
+ * Find students by parent phone number (digits-only comparison)
+ * @param {string} phoneDigits - 10 digit phone number (digits only)
+ * @returns {Array} Matching students with {name, familyCode, parentName}
+ */
+export const getStudentsByPhone = async (phoneDigits) => {
+  try {
+    const querySnapshot = await getDocs(collection(db, 'students'));
+    const matches = [];
+    querySnapshot.docs.forEach(doc => {
+      const data = doc.data();
+      const storedDigits = (data.parentPhone || '').replace(/\D/g, '');
+      if (storedDigits === phoneDigits && phoneDigits.length >= 10) {
+        matches.push({
+          id: doc.id,
+          name: data.name || `${data.firstName || ''} ${data.lastName || ''}`.trim(),
+          familyCode: data.familyCode || '',
+          parentName: data.parentName || '',
+        });
+      }
+    });
+    return matches;
+  } catch (error) {
+    console.error('[Firebase] Error querying students by phone:', error);
+    return [];
+  }
+};
+
 export const getAllClasses = async () => {
   try {
     const querySnapshot = await getDocs(collection(db, 'classes'));
     return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   } catch (error) {
     return [];
+  }
+};
+
+/**
+ * One-time migration: update familyCode from last-4-digits to full phone digits.
+ * Only updates students whose familyCode is 4 chars or fewer (old format).
+ * Safe to run multiple times — already-migrated students are skipped.
+ * @returns {{ migrated: number, skipped: number, errors: number }}
+ */
+export const migrateAllFamilyCodes = async () => {
+  const results = { migrated: 0, skipped: 0, errors: 0 };
+  try {
+    const querySnapshot = await getDocs(collection(db, 'students'));
+    const batch = writeBatch(db);
+    let batchCount = 0;
+
+    querySnapshot.docs.forEach(docSnap => {
+      const data = docSnap.data();
+      const currentCode = data.familyCode || '';
+      const phoneDigits = (data.parentPhone || '').replace(/\D/g, '');
+
+      // Only migrate if code is old format (≤4 chars) AND we have a valid phone
+      if (currentCode.length <= 4 && phoneDigits.length >= 10) {
+        batch.update(doc(db, 'students', docSnap.id), {
+          familyCode: phoneDigits,
+        });
+        batchCount++;
+        results.migrated++;
+      } else {
+        results.skipped++;
+      }
+    });
+
+    if (batchCount > 0) {
+      await batch.commit();
+    }
+
+    return results;
+  } catch (error) {
+    console.error('[Migration] Error migrating family codes:', error);
+    results.errors++;
+    return results;
   }
 };
 
@@ -1095,8 +1173,22 @@ export const deleteStudentRecord = async (studentData) => {
       });
     }
 
+    // Delete associated behavior incidents
+    const incidentsRef = collection(db, 'behaviorIncidents');
+    const incidentsQuery = query(incidentsRef, where('studentId', '==', studentData.id));
+    const incidentsSnapshot = await getDocs(incidentsQuery);
+
+    // We can use a batch here for the incidents + student delete
+    const batch = writeBatch(db);
+    incidentsSnapshot.docs.forEach((incidentDoc) => {
+      batch.delete(incidentDoc.ref);
+    });
+
     // Delete student document
-    await deleteDoc(doc(db, 'students', studentData.id));
+    batch.delete(doc(db, 'students', studentData.id));
+
+    await batch.commit();
+
     return true;
   } catch (error) {
     throw error;

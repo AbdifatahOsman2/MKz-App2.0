@@ -18,7 +18,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { UserContext } from '../../context/UserContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllStudents, getTeacherClasses, getStudentsByClassId, updateStudentAttendance, getAllTeachers, getAllClasses } from '../../services/firebase.js';
-import { Plus, Search, User, BookOpen, CheckCircle, XCircle, Clock, Filter, Check } from 'lucide-react-native';
+import { Plus, Search, User, BookOpen, CheckCircle, XCircle, Clock, Filter, Check, BookPlus } from 'lucide-react-native';
 
 // Cache configuration - keys are user-specific now
 const getCacheKey = (userId) => `@students_cache_${userId}`;
@@ -26,7 +26,7 @@ const getCacheTimestampKey = (userId) => `@students_cache_timestamp_${userId}`;
 const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
 // Separate component for student card to properly use React hooks
-const StudentCard = ({ item, user, theme, attendanceStatus, submittingAttendance, handleAttendance, handleAddLesson, navigation }) => {
+const StudentCard = ({ item, user, theme, isDark, attendanceStatus, submittingAttendance, handleAttendance, handleAddLesson, navigation }) => {
   const isTeacher = user?.type === 'teacher';
   const currentAttendance = attendanceStatus[item.id];
   const isSubmitting = submittingAttendance[item.id];
@@ -120,11 +120,21 @@ const StudentCard = ({ item, user, theme, attendanceStatus, submittingAttendance
           {/* Add Lesson Button - Only for Teachers */}
           {isTeacher && (
             <TouchableOpacity
-              style={[styles.addLessonButton, { backgroundColor: theme.secondaryGreen }]}
+              style={[
+                styles.addLessonButton,
+                {
+                  backgroundColor: isDark
+                    ? theme.secondaryGreen + '25'
+                    : theme.secondaryGreen + '12',
+                  borderColor: isDark
+                    ? theme.secondaryGreen + '50'
+                    : theme.secondaryGreen + '30',
+                },
+              ]}
               onPress={(e) => handleAddLesson(item.id, e)}
               activeOpacity={0.7}
             >
-              <BookOpen size={20} color={theme.white} />
+              <Plus size={18} color={isDark ? theme.secondaryGreen + 'CC' : theme.secondaryGreen} strokeWidth={2.5} />
             </TouchableOpacity>
           )}
         </View>
@@ -259,7 +269,7 @@ const StudentCard = ({ item, user, theme, attendanceStatus, submittingAttendance
 };
 
 export default function StudentsTab() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
   const route = useRoute();
@@ -450,7 +460,15 @@ export default function StudentsTab() {
       filtered = filtered.filter((student) => {
         const fullName = `${student.firstName || ''} ${student.lastName || ''}`.toLowerCase();
         const name = (student.name || '').toLowerCase();
-        return fullName.includes(query) || name.includes(query);
+        const phone = (student.parentPhone || '').toLowerCase();
+
+        // Remove formatting from both query and stored phone for better matching
+        const cleanQuery = query.replace(/\D/g, '');
+        const cleanPhone = phone.replace(/\D/g, '');
+
+        const phoneMatch = cleanQuery.length > 0 ? cleanPhone.includes(cleanQuery) : phone.includes(query);
+
+        return fullName.includes(query) || name.includes(query) || phoneMatch;
       });
     }
 
@@ -529,6 +547,7 @@ export default function StudentsTab() {
         item={item}
         user={user}
         theme={theme}
+        isDark={isDark}
         attendanceStatus={attendanceStatus}
         submittingAttendance={submittingAttendance}
         handleAttendance={handleAttendance}
@@ -756,12 +775,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   addLessonButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1.5,
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: 8,
+    marginLeft: 10,
   },
   additionalInfo: {
     marginTop: 10,

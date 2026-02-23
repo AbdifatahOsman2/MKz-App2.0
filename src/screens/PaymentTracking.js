@@ -27,6 +27,16 @@ const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
 const MIN_PERIOD = '2024-01';
 const MAX_PERIOD = new Date().toISOString().slice(0, 7);
 
+// Format 10-digit phone digits into (XXX) XXX-XXXX
+const formatPhoneDisplay = (code) => {
+    if (!code) return '';
+    const digits = code.replace(/\D/g, '');
+    if (digits.length === 10) {
+        return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+    }
+    return code; // Fallback for old 4-digit codes or unknown formats
+};
+
 export default function PaymentTracking() {
     const { theme } = useTheme();
     const { user } = useContext(UserContext);
@@ -226,7 +236,7 @@ export default function PaymentTracking() {
                 ${families.map(f => `
                   <tr>
                     <td>${f.displayName}</td>
-                    <td>${f.familyCode}</td>
+                    <td>${formatPhoneDisplay(f.familyCode)}</td>
                     <td>${f.studentCount}</td>
                     <td class="${f.isPaid ? 'paid' : 'unpaid'}">${f.isPaid ? 'PAID' : 'UNPAID'}</td>
                   </tr>
@@ -415,7 +425,7 @@ function FamilyCard({ family, theme, isFlashing, onToggle }) {
                 </Text>
                 <View style={styles.familyMeta}>
                     <Text style={[styles.familyCode, { color: theme.muted }]}>
-                        {family.familyCode}
+                        {formatPhoneDisplay(family.familyCode)}
                     </Text>
                     <Text style={[styles.studentCount, { color: theme.muted }]}>
                         • {family.studentCount} Student{family.studentCount !== 1 ? 's' : ''}
@@ -444,7 +454,7 @@ function FamilyCard({ family, theme, isFlashing, onToggle }) {
                     {family.isPaid ? 'PAID' : 'UNPAID'}
                 </Text>
             </TouchableOpacity>
-        </Animated.View>
+        </Animated.View >
     );
 }
 

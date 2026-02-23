@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useContext } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -37,6 +38,7 @@ export default function AllLessons() {
   const isParent = user?.type === 'parent';
   const navigation = useNavigation();
   const route = useRoute();
+  const { t } = useTranslation();
   const { studentId } = route.params;
 
   const [student, setStudent] = useState(null);
@@ -74,7 +76,11 @@ export default function AllLessons() {
       return;
     }
 
-    let lessons = [...student.lessons];
+    // Attach original index so we can reference student.lessons correctly later
+    let lessons = student.lessons.map((lesson, idx) => ({
+      ...lesson,
+      _originalIndex: idx,
+    }));
 
     // Sort by date (most recent first)
     lessons.sort((a, b) => {
@@ -309,7 +315,7 @@ export default function AllLessons() {
           <View style={styles.homeworkHeader}>
             <CheckCircle size={16} color={theme.success} />
             <Text style={[styles.homeworkTitle, { color: theme.success }]}>
-              Homework Completed
+              {t('allLessons.completed')}
             </Text>
           </View>
           {lesson.homework.details && (
@@ -363,7 +369,7 @@ export default function AllLessons() {
         <View style={styles.homeworkHeader}>
           <BookOpen size={16} color={theme.info} />
           <Text style={[styles.homeworkTitle, { color: theme.info }]}>
-            Homework Assigned
+            {t('allLessons.assigned')}
           </Text>
         </View>
 
@@ -394,7 +400,7 @@ export default function AllLessons() {
               >
                 <CheckCircle size={14} color={theme.success} strokeWidth={2.5} />
                 <Text style={[styles.homeworkButtonText, { color: theme.success }]}>
-                  Passed
+                  {t('childView.passed')}
                 </Text>
               </TouchableOpacity>
 
@@ -543,7 +549,7 @@ export default function AllLessons() {
               { color: theme.primary, marginTop: 16 },
             ]}
           >
-            Student not found
+            {t('common.studentNotFound')}
           </Text>
         </View>
       </SafeAreaView>
@@ -583,7 +589,7 @@ export default function AllLessons() {
           ]}
         >
           <Text style={[styles.studentNameLabel, { color: theme.muted }]}>
-            Student
+            {t('teacherHome.students').slice(0, -1)}
           </Text>
           <Text style={[styles.studentName, { color: theme.primary }]}>
             {student.firstName && student.lastName
@@ -592,7 +598,7 @@ export default function AllLessons() {
             }
           </Text>
           <Text style={[styles.totalCount, { color: theme.muted }]}>
-            {totalLessons} {totalLessons === 1 ? 'lesson' : 'lessons'} recorded
+            {totalLessons} {t('allLessons.lessons')}
           </Text>
         </View>
 
@@ -605,7 +611,7 @@ export default function AllLessons() {
                 { color: theme.primary },
               ]}
             >
-              No lessons yet
+              {t('allLessons.noLessons')}
             </Text>
             <Text
               style={[
@@ -613,7 +619,7 @@ export default function AllLessons() {
                 { color: theme.muted },
               ]}
             >
-              Lessons will appear here once recorded
+              {t('allLessons.willAppear')}
             </Text>
           </View>
         ) : (
@@ -626,8 +632,8 @@ export default function AllLessons() {
 
               {/* Lessons for this month */}
               <View style={styles.lessonsContainer}>
-                {lessons.map((lesson, index) => (
-                  <LessonCard key={index} lesson={lesson} index={index} />
+                {lessons.map((lesson, idx) => (
+                  <LessonCard key={idx} lesson={lesson} index={lesson._originalIndex} />
                 ))}
               </View>
             </View>

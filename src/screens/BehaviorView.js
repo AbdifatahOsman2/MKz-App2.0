@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -84,6 +85,7 @@ export default function BehaviorView() {
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
   const route = useRoute();
+  const { t } = useTranslation();
   const { studentId } = route.params;
 
   const [student, setStudent] = useState(null);
@@ -398,7 +400,7 @@ export default function BehaviorView() {
             { color: theme.primary },
           ]}
         >
-          {incident.description || 'No description provided'}
+          {incident.description || t('common.noData')}
         </Text>
 
         {/* Bottom Row: Date and Teacher */}
@@ -448,7 +450,7 @@ export default function BehaviorView() {
               { color: theme.primary, marginTop: 16 },
             ]}
           >
-            Student not found
+            {t('common.studentNotFound')}
           </Text>
         </View>
       </SafeAreaView>
@@ -496,7 +498,7 @@ export default function BehaviorView() {
         {/* Student Name Header */}
         <View style={styles.titleContainer}>
           <Text style={[styles.studentName, { color: theme.primary }]}>
-            {student.firstName || student.name}'s Behavior
+            {student.firstName || student.name} - Behavior
           </Text>
           <Text style={[styles.totalCount, { color: theme.muted }]}>
             {totalIncidents} {totalIncidents === 1 ? 'incident' : 'incidents'} recorded
@@ -540,7 +542,7 @@ export default function BehaviorView() {
                 { color: theme.primary },
               ]}
             >
-              Excellent Behavior!
+              {t('childView.excellent')} Behavior!
             </Text>
             <Text
               style={[
@@ -775,7 +777,7 @@ export default function BehaviorView() {
                 disabled={submitting}
               >
                 <Text style={[styles.cancelButtonText, { color: theme.muted }]}>
-                  Cancel
+                  {t('common.cancel')}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity

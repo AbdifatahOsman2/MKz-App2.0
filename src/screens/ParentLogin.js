@@ -1,4 +1,5 @@
 import React, { useState, useContext } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -18,22 +19,42 @@ import * as Haptics from 'expo-haptics';
 import { collection, query, where, getDocs, doc, setDoc } from 'firebase/firestore';
 import { signInAnonymously, signOut } from 'firebase/auth';
 import { db, auth } from '../services/firebase.js';
-import { Key, AlertCircle } from 'lucide-react-native';
+import { Phone, AlertCircle } from 'lucide-react-native';
 
 export default function ParentLogin() {
   const { theme } = useTheme();
   const { setUser } = useContext(UserContext);
   const navigation = useNavigation();
+  const { t } = useTranslation();
 
-  const [familyCode, setFamilyCode] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Format phone as user types: (XXX) XXX-XXXX
+  const handlePhoneChange = (text) => {
+    const digits = text.replace(/\D/g, '').slice(0, 10);
+    let formatted = '';
+    if (digits.length > 0) {
+      formatted = '(' + digits.slice(0, 3);
+      if (digits.length > 3) {
+        formatted += ') ' + digits.slice(3, 6);
+      }
+      if (digits.length > 6) {
+        formatted += '-' + digits.slice(6, 10);
+      }
+    }
+    setPhoneNumber(formatted);
+    setError('');
+  };
+
   const handleLogin = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // Validation
-    if (!familyCode) {
-      setError('Please enter your family code');
+
+    // Extract digits and validate
+    const digits = phoneNumber.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setError(t('auth.enterFamilyCode'));
       return;
     }
 
@@ -42,18 +63,16 @@ export default function ParentLogin() {
 
     try {
       // 1. Sign in anonymously first to get permission to read
-      // We need to be authenticated to query the students collection based on security rules
       const userCredential = await signInAnonymously(auth);
       const user = userCredential.user;
 
-      // 2. Validate family code against students collection
+      // 2. Query students by familyCode (full phone digits)
       const studentsRef = collection(db, 'students');
-      const q = query(studentsRef, where('familyCode', '==', familyCode.toUpperCase()));
+      const q = query(studentsRef, where('familyCode', '==', digits));
       const querySnapshot = await getDocs(q);
 
       if (querySnapshot.empty) {
-        setError('Invalid family code. Please check and try again.');
-        // Cleanup: sign out since validation failed
+        setError(t('auth.invalidFamilyCode'));
         try {
           await signOut(auth);
         } catch (e) {
@@ -72,7 +91,7 @@ export default function ParentLogin() {
         uid: user.uid,
         name: parentName,
         type: 'parent',
-        familyCode: familyCode.toUpperCase(),
+        familyCode: digits,
         studentCount: querySnapshot.docs.length,
         isAnonymous: true,
         createdAt: new Date().toISOString(),
@@ -85,8 +104,7 @@ export default function ParentLogin() {
 
     } catch (error) {
       console.error('Login error:', error);
-      setError('Login failed. Please try again.');
-      // Attempt to sign out if we managed to sign in but failed elsewhere
+      setError(t('auth.loginFailed'));
       try {
         await signOut(auth);
       } catch (e) { }
@@ -116,10 +134,10 @@ export default function ParentLogin() {
 
         {/* Title */}
         <Text style={[theme.typography.h1, { color: theme.primary, textAlign: 'center', marginBottom: 8 }]}>
-          Parent Login
+          {t('auth.parentLogin')}
         </Text>
         <Text style={[theme.typography.body, { color: theme.muted, textAlign: 'center', marginBottom: 40 }]}>
-          Enter your family code to access your children's progress
+          {t('auth.parentLoginSubtitle')}
         </Text>
 
         {/* Login Card */}
@@ -134,24 +152,23 @@ export default function ParentLogin() {
             </View>
           ) : null}
 
-          {/* Family Code Input */}
+          {/* Phone Number Input */}
           <View style={styles.inputGroup}>
             <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
-              Family Code
+              {t('auth.familyCode')}
             </Text>
-            <View style={[styles.inputContainer, { backgroundColor: theme.background, borderColor: theme.border }]}>
-              <Key size={20} color={theme.muted} style={styles.inputIcon} />
+            <View style={[styles.phoneInputWrapper, { backgroundColor: theme.background, borderColor: error ? theme.error : theme.border }]}>
+              <View style={[styles.phonePrefix, { borderRightColor: theme.border }]}>
+                <Phone size={18} color={theme.muted} />
+                <Text style={[styles.phonePrefixText, { color: theme.muted }]}>+1</Text>
+              </View>
               <TextInput
-                style={[styles.input, { color: theme.primary }]}
-                placeholder="Enter your code"
+                style={[styles.phoneInput, { color: theme.primary }]}
+                placeholder={t('auth.enterCode')}
                 placeholderTextColor={theme.muted}
-                value={familyCode}
-                onChangeText={(text) => {
-                  setFamilyCode(text);
-                  setError('');
-                }}
-                autoCapitalize="characters"
-                autoCorrect={false}
+                value={phoneNumber}
+                onChangeText={handlePhoneChange}
+                keyboardType="phone-pad"
                 editable={!loading}
                 onSubmitEditing={handleLogin}
               />
@@ -175,7 +192,7 @@ export default function ParentLogin() {
               <ActivityIndicator color={theme.primary} />
             ) : (
               <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '700' }]}>
-                Access Dashboard
+                {t('auth.accessDashboard')}
               </Text>
             )}
           </TouchableOpacity>
@@ -191,9 +208,9 @@ export default function ParentLogin() {
           activeOpacity={0.7}
         >
           <Text style={[theme.typography.caption, { color: theme.muted }]}>
-            Are you a staff member?{' '}
+            {t('auth.areYouStaff')}{' '}
             <Text style={{ color: theme.secondaryGreen, fontWeight: '600' }}>
-              Staff Login
+              {t('auth.staffLoginLink')}
             </Text>
           </Text>
         </TouchableOpacity>
@@ -211,14 +228,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 60,
     paddingBottom: 40,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
   },
   logoContainer: {
     alignItems: 'center',
@@ -246,21 +255,33 @@ const styles = StyleSheet.create({
   inputGroup: {
     marginBottom: 20,
   },
-  inputContainer: {
+  // Phone input styles
+  phoneInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 12,
-    borderWidth: 1,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+    height: 52,
+  },
+  phonePrefix: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 12,
-    height: 50,
+    height: '100%',
+    borderRightWidth: 1,
+    gap: 6,
   },
-  inputIcon: {
-    marginRight: 10,
+  phonePrefixText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
-  input: {
+  phoneInput: {
     flex: 1,
     fontSize: 16,
+    paddingHorizontal: 12,
     fontFamily: 'IBMPlexSans_400Regular',
+    letterSpacing: 0.5,
   },
   loginButton: {
     height: 50,

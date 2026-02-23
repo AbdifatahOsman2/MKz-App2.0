@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -25,6 +26,7 @@ export default function AttendanceView() {
   const { theme } = useTheme();
   const navigation = useNavigation();
   const route = useRoute();
+  const { t } = useTranslation();
   const { studentId } = route.params;
 
   const [student, setStudent] = useState(null);
@@ -233,7 +235,7 @@ export default function AttendanceView() {
               { color: theme.primary, marginTop: 16 },
             ]}
           >
-            Student not found
+            {t('common.studentNotFound')}
           </Text>
         </View>
       </SafeAreaView>
@@ -269,10 +271,10 @@ export default function AttendanceView() {
         {/* Student Name Header */}
         <View style={styles.titleContainer}>
           <Text style={[styles.studentName, { color: theme.primary }]}>
-            {student.firstName || student.name}'s Attendance
+            {student.firstName || student.name}{t('attendance.possessive')}
           </Text>
           <Text style={[styles.totalCount, { color: theme.muted }]}>
-            {totalDays} {totalDays === 1 ? 'day' : 'days'} recorded • {attendanceRate}% attendance
+            {totalDays} {totalDays === 1 ? t('attendance.dayRecorded') : t('attendance.daysRecorded', { count: totalDays })} • {t('attendance.attendanceRate', { rate: attendanceRate })}
           </Text>
         </View>
 
@@ -282,17 +284,17 @@ export default function AttendanceView() {
             <View style={styles.statItem}>
               <CheckCircle size={20} color={theme.success} />
               <Text style={[styles.statNumber, { color: theme.success }]}>{presentDays}</Text>
-              <Text style={[styles.statLabel, { color: theme.muted }]}>Present</Text>
+              <Text style={[styles.statLabel, { color: theme.muted }]}>{t('attendance.present')}</Text>
             </View>
             <View style={styles.statItem}>
               <XCircle size={20} color={theme.error} />
               <Text style={[styles.statNumber, { color: theme.error }]}>{absentDays}</Text>
-              <Text style={[styles.statLabel, { color: theme.muted }]}>Absent</Text>
+              <Text style={[styles.statLabel, { color: theme.muted }]}>{t('attendance.absent')}</Text>
             </View>
             <View style={styles.statItem}>
               <Clock size={20} color={theme.warning} />
               <Text style={[styles.statNumber, { color: theme.warning }]}>{lateDays}</Text>
-              <Text style={[styles.statLabel, { color: theme.muted }]}>Late</Text>
+              <Text style={[styles.statLabel, { color: theme.muted }]}>{t('attendance.late')}</Text>
             </View>
           </View>
         )}
@@ -306,7 +308,7 @@ export default function AttendanceView() {
                 { color: theme.primary },
               ]}
             >
-              No attendance records
+              {t('attendance.noRecords')}
             </Text>
             <Text
               style={[
@@ -314,7 +316,7 @@ export default function AttendanceView() {
                 { color: theme.muted },
               ]}
             >
-              Attendance will appear here once recorded
+              {t('attendance.willAppear')}
             </Text>
           </View>
         ) : (

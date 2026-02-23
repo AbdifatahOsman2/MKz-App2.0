@@ -1,10 +1,28 @@
-import React, { useContext, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform, Image, Modal, TextInput, Alert, ActivityIndicator } from 'react-native';
+import React, { useContext, useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Platform,
+  Image,
+  Modal,
+  TextInput,
+  Alert,
+  ActivityIndicator,
+  Animated,
+  LayoutAnimation,
+  UIManager,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { useNavigation } from '@react-navigation/native';
+import { doc, updateDoc, getDoc } from 'firebase/firestore';
+import { db } from '../services/firebase.js';
 import {
   LogOut,
   Moon,
@@ -12,24 +30,89 @@ import {
   User,
   Mail,
   Shield,
-  Info,
   ChevronRight,
+  ChevronDown,
   BookOpen,
   HelpCircle,
   Key,
   X,
+  Bell,
+  Globe,
+  Clock,
 } from 'lucide-react-native';
 import { joinClassByCode } from '../services/firebase.js';
+import { setAppLanguage } from '../i18n/i18n';
+
+// Enable LayoutAnimation for Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 export default function Settings() {
   const { theme, isDark, toggleTheme } = useTheme();
   const { user, logout } = useContext(UserContext);
   const navigation = useNavigation();
+  const { t, i18n } = useTranslation();
 
   // Join Class state (teachers only)
   const [joinClassModalVisible, setJoinClassModalVisible] = useState(false);
   const [classCode, setClassCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
+
+  // Notification dropdown state
+  const [notifExpanded, setNotifExpanded] = useState(false);
+  const chevronRotation = useRef(new Animated.Value(0)).current;
+
+  // Notification preferences
+  const [notifLessons, setNotifLessons] = useState(true);
+  const [notifBehavior, setNotifBehavior] = useState(true);
+  const [notifAttendance, setNotifAttendance] = useState(true);
+  const [notifAnnouncements, setNotifAnnouncements] = useState(true);
+  const [notifMonthly, setNotifMonthly] = useState(true);
+
+  // Load notification preferences from Firestore
+  useEffect(() => {
+    if (!user?.uid) return;
+    (async () => {
+      try {
+        const userDoc = await getDoc(doc(db, 'users', user.uid));
+        if (userDoc.exists()) {
+          const prefs = userDoc.data().notificationPrefs || {};
+          setNotifLessons(prefs.homework !== false);
+          setNotifBehavior(prefs.behavior !== false);
+          setNotifAttendance(prefs.attendance !== false);
+          setNotifAnnouncements(prefs.announcements !== false);
+          setNotifMonthly(prefs.monthlyCheckin !== false);
+        }
+      } catch (e) {
+        console.error('[Settings] Error loading notification prefs:', e);
+      }
+    })();
+  }, [user?.uid]);
+
+  const toggleNotifPref = async (key, currentValue, setter) => {
+    const newValue = !currentValue;
+    setter(newValue);
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        [`notificationPrefs.${key}`]: newValue,
+      });
+    } catch (e) {
+      console.error('[Settings] Error updating notification pref:', e);
+      setter(currentValue);
+    }
+  };
+
+  const toggleNotifDropdown = () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const toValue = notifExpanded ? 0 : 1;
+    Animated.timing(chevronRotation, {
+      toValue,
+      duration: 250,
+      useNativeDriver: true,
+    }).start();
+    setNotifExpanded(!notifExpanded);
+  };
 
   const handleJoinClass = async () => {
     if (!classCode.trim()) {
@@ -40,11 +123,8 @@ export default function Settings() {
     try {
       setIsJoining(true);
       const result = await joinClassByCode({ joinCode: classCode.trim().toUpperCase(), teacherId: user.uid });
-
-      // Clear students cache so the new class's students appear in StudentsTab
       await AsyncStorage.removeItem(`@students_cache_${user.uid}`);
       await AsyncStorage.removeItem(`@students_cache_timestamp_${user.uid}`);
-
       Alert.alert('Success!', `You now have access to "${result.name}"`);
       setJoinClassModalVisible(false);
       setClassCode('');
@@ -65,14 +145,10 @@ export default function Settings() {
 
   const getUserTypeColor = () => {
     switch (user?.type) {
-      case 'admin':
-        return theme.error;
-      case 'teacher':
-        return theme.info;
-      case 'parent':
-        return theme.secondaryGreen;
-      default:
-        return theme.muted;
+      case 'admin': return theme.error;
+      case 'teacher': return theme.info;
+      case 'parent': return theme.secondaryGreen;
+      default: return theme.muted;
     }
   };
 
@@ -81,6 +157,31 @@ export default function Settings() {
     return user.type.charAt(0).toUpperCase() + user.type.slice(1);
   };
 
+  const chevronDeg = chevronRotation.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '180deg'],
+  });
+
+  // Compact toggle row component for notifications
+  const NotifToggleRow = ({ label, value, onToggle, isLast }) => (
+    <TouchableOpacity
+      style={[
+        styles.notifRow,
+        { borderBottomColor: isLast ? 'transparent' : theme.border + '40' },
+      ]}
+      onPress={onToggle}
+      activeOpacity={0.6}
+    >
+      <Text style={[styles.notifRowLabel, { color: theme.primary }]}>{label}</Text>
+      <View style={[styles.miniToggle, { backgroundColor: value ? theme.secondaryGreen : theme.border }]}>
+        <View style={[styles.miniToggleCircle, {
+          backgroundColor: '#FFFFFF',
+          transform: [{ translateX: value ? 14 : 0 }],
+        }]} />
+      </View>
+    </TouchableOpacity>
+  );
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView
@@ -88,191 +189,263 @@ export default function Settings() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Logo & Header */}
-        <View style={styles.logoSection}>
-          <Image
-            source={require('../../assets/icon.png')}
-            style={styles.logo}
-            resizeMode="contain"
-          />
-          <Text style={[styles.appName, { color: theme.primary }]}>Alrahma Academy</Text>
-          <Text style={[styles.headerSubtitle, { color: theme.muted }]}>
-            Manage your account & preferences
-          </Text>
+        {/* Header: Logo + App Name inline */}
+        <View style={styles.header}>
+          <View style={[styles.logoCircle, { backgroundColor: theme.card, ...theme.shadows.md }]}>
+            <Image
+              source={require('../../assets/icon.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
+          </View>
+          <View style={styles.headerTextGroup}>
+            <Text style={[styles.appName, { color: theme.primary }]}>
+              {t('settings.appName')}
+            </Text>
+            <Text style={[styles.headerSubtitle, { color: theme.muted }]}>
+              {t('settings.manageAccount')}
+            </Text>
+          </View>
         </View>
 
         {/* Profile Card */}
-        <View style={[styles.profileCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-          <View style={styles.profileHeader}>
-            <View style={[styles.avatarLarge, { backgroundColor: getUserTypeColor() }]}>
-              <User size={40} color={theme.white} strokeWidth={2} />
+        <View style={[styles.profileCard, { backgroundColor: theme.card }]}>
+          <View style={styles.profileRow}>
+            <View style={[styles.avatar, { backgroundColor: getUserTypeColor() }]}>
+              <User size={28} color="#FFFFFF" strokeWidth={2} />
             </View>
             <View style={styles.profileInfo}>
               <Text style={[styles.profileName, { color: theme.primary }]}>
                 {user?.name || 'User'}
               </Text>
-              <View style={[styles.typeBadge, { backgroundColor: getUserTypeColor() + '20' }]}>
-                <Shield size={14} color={getUserTypeColor()} />
-                <Text style={[styles.typeBadgeText, { color: getUserTypeColor() }]}>
-                  {getUserTypeLabel()}
+              {user?.email && (
+                <Text style={[styles.profileEmail, { color: theme.muted }]} numberOfLines={1}>
+                  {user.email}
                 </Text>
-              </View>
+              )}
+            </View>
+            <View style={[styles.roleBadge, { backgroundColor: getUserTypeColor() + '15' }]}>
+              <Text style={[styles.roleBadgeText, { color: getUserTypeColor() }]}>
+                {getUserTypeLabel()}
+              </Text>
             </View>
           </View>
-
-          {/* Email */}
-          {user?.email && (
-            <View style={[styles.infoRow, { borderTopColor: theme.border }]}>
-              <Mail size={18} color={theme.muted} />
-              <Text style={[styles.infoText, { color: theme.primary }]}>
-                {user.email}
-              </Text>
-            </View>
-          )}
-
-          {/* User ID */}
-          {user?.uid && (
-            <View style={[styles.infoRow, { borderTopColor: theme.border }]}>
-              <Info size={18} color={theme.muted} />
-              <Text style={[styles.infoTextSmall, { color: theme.muted }]}>
-                ID: {user.uid.substring(0, 20)}...
-              </Text>
-            </View>
-          )}
         </View>
 
-        {/* Appearance Section */}
+        {/* Preferences Section */}
         <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>
-            APPEARANCE
-          </Text>
-
+          {/* Language */}
           <TouchableOpacity
-            style={[styles.settingCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-            onPress={toggleTheme}
-            activeOpacity={0.7}
+            style={[styles.settingRow, { backgroundColor: theme.card }]}
+            onPress={() => {
+              const newLang = i18n.language === 'en' ? 'so' : 'en';
+              setAppLanguage(newLang);
+            }}
+            activeOpacity={0.6}
           >
-            <View style={styles.settingLeft}>
-              <View style={[styles.iconContainer, { backgroundColor: isDark ? theme.primary + '15' : theme.warning + '15' }]}>
-                {isDark ? (
-                  <Moon size={22} color={theme.primary} />
-                ) : (
-                  <Sun size={22} color={theme.warning} />
-                )}
-              </View>
-              <View style={styles.settingText}>
-                <Text style={[styles.settingTitle, { color: theme.primary }]}>
-                  Theme
-                </Text>
-                <Text style={[styles.settingSubtitle, { color: theme.muted }]}>
-                  {isDark ? 'Dark mode enabled' : 'Light mode enabled'}
-                </Text>
-              </View>
+            <View style={[styles.settingIcon, { backgroundColor: theme.secondaryGreen + '12' }]}>
+              <Globe size={20} color={theme.secondaryGreen} />
+            </View>
+            <View style={styles.settingContent}>
+              <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                {t('settings.languageLabel')}
+              </Text>
+            </View>
+            <View style={[styles.valueBadge, { backgroundColor: theme.primary + '08' }]}>
+              <Text style={[styles.valueBadgeText, { color: theme.primary }]}>
+                {i18n.language === 'so' ? 'Soomaali' : 'English'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {/* Theme Toggle */}
+          <TouchableOpacity
+            style={[styles.settingRow, { backgroundColor: theme.card }]}
+            onPress={toggleTheme}
+            activeOpacity={0.6}
+          >
+            <View style={[styles.settingIcon, { backgroundColor: isDark ? '#6366F1' + '12' : '#F59E0B' + '12' }]}>
+              {isDark ? (
+                <Moon size={20} color="#6366F1" />
+              ) : (
+                <Sun size={20} color="#F59E0B" />
+              )}
+            </View>
+            <View style={styles.settingContent}>
+              <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                {t('settings.theme')}
+              </Text>
             </View>
             <View style={[styles.toggle, { backgroundColor: isDark ? theme.secondaryGreen : theme.border }]}>
               <View style={[styles.toggleCircle, {
-                backgroundColor: theme.white,
-                transform: [{ translateX: isDark ? 20 : 0 }]
+                backgroundColor: '#FFFFFF',
+                transform: [{ translateX: isDark ? 18 : 0 }],
               }]} />
             </View>
           </TouchableOpacity>
-        </View>
 
-        {/* Account Section */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>
-            ACCOUNT
-          </Text>
+          {/* Notifications — dropdown for parents (5 options), simple toggle for teachers/admins (1 option) */}
+          {user?.type === 'parent' ? (
+            <View style={[styles.notifContainer, { backgroundColor: theme.card }]}>
+              <TouchableOpacity
+                style={styles.notifHeader}
+                onPress={toggleNotifDropdown}
+                activeOpacity={0.6}
+              >
+                <View style={[styles.settingIcon, { backgroundColor: '#8B5CF6' + '12' }]}>
+                  <Bell size={20} color="#8B5CF6" />
+                </View>
+                <View style={styles.settingContent}>
+                  <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                    {t('settings.notificationsLabel')}
+                  </Text>
+                </View>
+                <View style={styles.notifRight}>
+                  <View style={[styles.countBadge, { backgroundColor: theme.secondaryGreen + '15' }]}>
+                    <Text style={[styles.countBadgeText, { color: theme.secondaryGreen }]}>
+                      {[notifLessons, notifBehavior, notifAttendance, notifAnnouncements, notifMonthly].filter(Boolean).length}/5
+                    </Text>
+                  </View>
+                  <Animated.View style={{ transform: [{ rotate: chevronDeg }] }}>
+                    <ChevronDown size={18} color={theme.muted} />
+                  </Animated.View>
+                </View>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.settingCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-            onPress={() => navigation.navigate('MadrasahRules')}
-            activeOpacity={0.7}
-          >
-            <View style={styles.settingLeft}>
-              <View style={[styles.iconContainer, { backgroundColor: theme.secondaryGreen + '15' }]}>
-                <BookOpen size={22} color={theme.secondaryGreen} strokeWidth={2} />
-              </View>
-              <View style={styles.settingText}>
-                <Text style={[styles.settingTitle, { color: theme.primary }]}>
-                  Madrasah Rules
-                </Text>
-                <Text style={[styles.settingSubtitle, { color: theme.muted }]}>
-                  View guidelines & conduct
-                </Text>
-              </View>
+              {notifExpanded && (
+                <View style={[styles.notifBody, { borderTopColor: theme.border + '30' }]}>
+                  <NotifToggleRow
+                    label={t('settings.lessonUpdates')}
+                    value={notifLessons}
+                    onToggle={() => toggleNotifPref('homework', notifLessons, setNotifLessons)}
+                  />
+                  <NotifToggleRow
+                    label={t('settings.behaviorAlerts')}
+                    value={notifBehavior}
+                    onToggle={() => toggleNotifPref('behavior', notifBehavior, setNotifBehavior)}
+                  />
+                  <NotifToggleRow
+                    label={t('settings.attendanceAlerts')}
+                    value={notifAttendance}
+                    onToggle={() => toggleNotifPref('attendance', notifAttendance, setNotifAttendance)}
+                  />
+                  <NotifToggleRow
+                    label={t('settings.announcementsLabel')}
+                    value={notifAnnouncements}
+                    onToggle={() => toggleNotifPref('announcements', notifAnnouncements, setNotifAnnouncements)}
+                  />
+                  <NotifToggleRow
+                    label={t('settings.monthlyCheckIn')}
+                    value={notifMonthly}
+                    onToggle={() => toggleNotifPref('monthlyCheckin', notifMonthly, setNotifMonthly)}
+                    isLast
+                  />
+                </View>
+              )}
             </View>
-            <ChevronRight size={20} color={theme.muted} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.settingCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-            onPress={() => navigation.navigate('HelpSupport')}
-            activeOpacity={0.7}
-          >
-            <View style={styles.settingLeft}>
-              <View style={[styles.iconContainer, { backgroundColor: theme.info + '15' }]}>
-                <HelpCircle size={22} color={theme.info} strokeWidth={2} />
-              </View>
-              <View style={styles.settingText}>
-                <Text style={[styles.settingTitle, { color: theme.primary }]}>
-                  Help & Support
-                </Text>
-                <Text style={[styles.settingSubtitle, { color: theme.muted }]}>
-                  FAQs & contact us
-                </Text>
-              </View>
-            </View>
-            <ChevronRight size={20} color={theme.muted} />
-          </TouchableOpacity>
-
-          {/* Join Class - Teachers Only */}
-          {user?.type === 'teacher' && (
+          ) : (
+            /* Teachers/admins: single inline toggle for announcements */
             <TouchableOpacity
-              style={[styles.settingCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-              onPress={() => setJoinClassModalVisible(true)}
-              activeOpacity={0.7}
+              style={[styles.settingRow, { backgroundColor: theme.card }]}
+              onPress={() => toggleNotifPref('announcements', notifAnnouncements, setNotifAnnouncements)}
+              activeOpacity={0.6}
             >
-              <View style={styles.settingLeft}>
-                <View style={[styles.iconContainer, { backgroundColor: theme.warning + '15' }]}>
-                  <Key size={22} color={theme.warning} strokeWidth={2} />
-                </View>
-                <View style={styles.settingText}>
-                  <Text style={[styles.settingTitle, { color: theme.primary }]}>
-                    Join Class
-                  </Text>
-                  <Text style={[styles.settingSubtitle, { color: theme.muted }]}>
-                    Enter a class code to access
-                  </Text>
-                </View>
+              <View style={[styles.settingIcon, { backgroundColor: '#8B5CF6' + '12' }]}>
+                <Bell size={20} color="#8B5CF6" />
               </View>
-              <ChevronRight size={20} color={theme.muted} />
+              <View style={styles.settingContent}>
+                <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                  {t('settings.announcementsLabel')}
+                </Text>
+              </View>
+              <View style={[styles.toggle, { backgroundColor: notifAnnouncements ? theme.secondaryGreen : theme.border }]}>
+                <View style={[styles.toggleCircle, {
+                  backgroundColor: '#FFFFFF',
+                  transform: [{ translateX: notifAnnouncements ? 18 : 0 }],
+                }]} />
+              </View>
             </TouchableOpacity>
           )}
-
-
-
         </View>
 
-        {/* Logout Button */}
+        {/* Quick Links */}
+        <View style={styles.section}>
+          <TouchableOpacity
+            style={[styles.settingRow, { backgroundColor: theme.card }]}
+            onPress={() => navigation.navigate('MadrasahRules')}
+            activeOpacity={0.6}
+          >
+            <View style={[styles.settingIcon, { backgroundColor: theme.secondaryGreen + '12' }]}>
+              <BookOpen size={20} color={theme.secondaryGreen} />
+            </View>
+            <View style={styles.settingContent}>
+              <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                {t('settings.madrasahRules')}
+              </Text>
+              <Text style={[styles.settingSub, { color: theme.muted }]}>
+                {t('settings.viewGuidelines')}
+              </Text>
+            </View>
+            <ChevronRight size={18} color={theme.muted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.settingRow, { backgroundColor: theme.card }]}
+            onPress={() => navigation.navigate('HelpSupport')}
+            activeOpacity={0.6}
+          >
+            <View style={[styles.settingIcon, { backgroundColor: theme.info + '12' }]}>
+              <HelpCircle size={20} color={theme.info} />
+            </View>
+            <View style={styles.settingContent}>
+              <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                {t('settings.helpSupport')}
+              </Text>
+              <Text style={[styles.settingSub, { color: theme.muted }]}>
+                {t('settings.faqContact')}
+              </Text>
+            </View>
+            <ChevronRight size={18} color={theme.muted} />
+          </TouchableOpacity>
+
+          {user?.type === 'teacher' && (
+            <TouchableOpacity
+              style={[styles.settingRow, { backgroundColor: theme.card }]}
+              onPress={() => setJoinClassModalVisible(true)}
+              activeOpacity={0.6}
+            >
+              <View style={[styles.settingIcon, { backgroundColor: '#F59E0B' + '12' }]}>
+                <Key size={20} color="#F59E0B" />
+              </View>
+              <View style={styles.settingContent}>
+                <Text style={[styles.settingLabel, { color: theme.primary }]}>
+                  {t('settings.joinClass')}
+                </Text>
+                <Text style={[styles.settingSub, { color: theme.muted }]}>
+                  {t('settings.enterClassCode')}
+                </Text>
+              </View>
+              <ChevronRight size={18} color={theme.muted} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Sign Out */}
         <TouchableOpacity
-          style={[styles.logoutButton, { backgroundColor: theme.error }]}
+          style={[styles.logoutButton, { borderColor: theme.error + '30' }]}
           onPress={handleLogout}
-          activeOpacity={0.8}
+          activeOpacity={0.6}
         >
-          <LogOut size={22} color={theme.white} strokeWidth={2.5} />
-          <Text style={[styles.logoutText, { color: theme.white }]}>
-            Sign Out
+          <LogOut size={20} color={theme.error} strokeWidth={2} />
+          <Text style={[styles.logoutText, { color: theme.error }]}>
+            {t('settings.signOut')}
           </Text>
         </TouchableOpacity>
 
         {/* Footer */}
         <View style={styles.footer}>
           <Text style={[styles.footerText, { color: theme.muted }]}>
-            Version 2.0.0
-          </Text>
-          <Text style={[styles.footerTextSmall, { color: theme.muted }]}>
-            © 2024 Alrahma Academy
+            {t('settings.version')} · {t('settings.copyright')}
           </Text>
         </View>
       </ScrollView>
@@ -286,19 +459,21 @@ export default function Settings() {
       >
         <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
           <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-            <Text style={[styles.modalTitle, { color: theme.primary }]}>Join Class</Text>
+            <Text style={[styles.modalTitle, { color: theme.primary }]}>
+              {t('settings.joinClass')}
+            </Text>
             <TouchableOpacity
               onPress={() => {
                 setJoinClassModalVisible(false);
                 setClassCode('');
               }}
-              style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
+              style={[styles.closeButton, { backgroundColor: theme.muted + '15' }]}
             >
               <X size={20} color={theme.primary} />
             </TouchableOpacity>
           </View>
 
-          <View style={styles.modalContent}>
+          <View style={styles.modalBody}>
             <Text style={[styles.modalDescription, { color: theme.muted }]}>
               Enter the class code shared by another teacher to gain access to their class and students.
             </Text>
@@ -324,9 +499,9 @@ export default function Settings() {
               activeOpacity={0.8}
             >
               {isJoining ? (
-                <ActivityIndicator color={theme.white} />
+                <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={[styles.joinButtonText, { color: theme.white }]}>Join Class</Text>
+                <Text style={styles.joinButtonText}>{t('settings.joinClass')}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -347,203 +522,243 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 40,
   },
-  // Logo & Header
-  logoSection: {
+
+  // Header
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 20,
-    paddingBottom: 32,
+    paddingTop: 16,
+    paddingBottom: 28,
+    gap: 16,
   },
-  logo: {
-    width: 120,
-    height: 120,
-    marginBottom: 16,
-    borderRadius: 30,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
+  logoCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  logoImage: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+  },
+  headerTextGroup: {
+    flex: 1,
   },
   appName: {
-    fontSize: 24,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-    marginBottom: 4,
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.8,
   },
   headerSubtitle: {
     fontSize: 14,
     fontWeight: '500',
+    marginTop: 2,
   },
 
   // Profile Card
   profileCard: {
     borderRadius: 16,
-    padding: 20,
+    padding: 16,
     marginBottom: 24,
   },
-  profileHeader: {
+  profileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
   },
-  avatarLarge: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 16,
+    marginRight: 14,
   },
   profileInfo: {
     flex: 1,
   },
   profileName: {
-    fontSize: 22,
+    fontSize: 18,
     fontWeight: '700',
-    marginBottom: 8,
     letterSpacing: -0.3,
   },
-  typeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-    gap: 6,
-  },
-  typeBadgeText: {
+  profileEmail: {
     fontSize: 13,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  roleBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  roleBadgeText: {
+    fontSize: 12,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingTop: 14,
-    marginTop: 14,
-    borderTopWidth: 1,
-    gap: 10,
-  },
-  infoText: {
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  infoTextSmall: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
+
   // Section
   section: {
-    marginBottom: 24,
+    marginBottom: 20,
+    gap: 8,
   },
-  sectionLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 12,
-  },
-  // Setting Card
-  settingCard: {
+
+  // Setting Row
+  settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
+    padding: 14,
     borderRadius: 14,
-    marginBottom: 12,
   },
-  settingLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  iconContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  settingIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 14,
+    marginRight: 12,
   },
-  settingText: {
+  settingContent: {
     flex: 1,
   },
-  settingTitle: {
-    fontSize: 16,
+  settingLabel: {
+    fontSize: 15,
     fontWeight: '600',
-    marginBottom: 2,
   },
-  settingSubtitle: {
-    fontSize: 13,
+  settingSub: {
+    fontSize: 12,
     fontWeight: '500',
+    marginTop: 1,
   },
+
+  // Value Badge (for language)
+  valueBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  valueBadgeText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+
   // Toggle
   toggle: {
-    width: 48,
-    height: 28,
-    borderRadius: 14,
+    width: 44,
+    height: 26,
+    borderRadius: 13,
     padding: 2,
   },
   toggleCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.15,
-        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.12,
+        shadowRadius: 2,
       },
-      android: {
-        elevation: 3,
-      },
+      android: { elevation: 2 },
     }),
   },
-  // Logout Button
+
+  // Notification Container
+  notifContainer: {
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  notifHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+  },
+  notifRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  countBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  countBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  notifBody: {
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+    borderTopWidth: 1,
+  },
+  notifRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingLeft: 50,
+    borderBottomWidth: 0.5,
+  },
+  notifRowLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    flex: 1,
+  },
+  miniToggle: {
+    width: 36,
+    height: 20,
+    borderRadius: 10,
+    padding: 2,
+  },
+  miniToggleCircle: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.1,
+        shadowRadius: 1,
+      },
+      android: { elevation: 1 },
+    }),
+  },
+
+  // Logout
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 16,
+    paddingVertical: 14,
     borderRadius: 14,
-    marginTop: 12,
-    gap: 10,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.2,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 6,
-      },
-    }),
+    borderWidth: 1.5,
+    gap: 8,
+    marginTop: 4,
   },
   logoutText: {
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: 0.3,
+    fontSize: 16,
+    fontWeight: '600',
   },
+
   // Footer
   footer: {
     alignItems: 'center',
-    paddingTop: 32,
-    paddingBottom: 16,
+    paddingTop: 24,
+    paddingBottom: 8,
   },
   footerText: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  footerTextSmall: {
     fontSize: 12,
     fontWeight: '500',
   },
-  // Modal Styles
+
+  // Modal
   modalContainer: {
     flex: 1,
   },
@@ -566,7 +781,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalContent: {
+  modalBody: {
     padding: 20,
   },
   modalDescription: {
@@ -599,5 +814,6 @@ const styles = StyleSheet.create({
   joinButtonText: {
     fontSize: 17,
     fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

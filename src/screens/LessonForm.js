@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,10 @@ import {
   Alert,
   Platform,
   TextInput,
+  Animated,
+  LayoutAnimation,
+  UIManager,
+  Modal,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,8 +22,8 @@ import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { CustomSwitch } from '../components/form/CustomSwitch';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
-import { User, BookOpen, AlertCircle, CheckCircle, ChevronLeft, ChevronDown, Check, FileText, Calendar, ClipboardList, Award, TrendingUp, Edit2 } from 'lucide-react-native';
-import { getStudentById, updateStudentLessons, updateStudentRecord } from '../services/firebase.js';
+import { User, BookOpen, BookMarked, AlertCircle, CheckCircle, ChevronLeft, ChevronDown, Check, FileText, Calendar, ClipboardList, Award, TrendingUp, Edit2, Clock, XCircle } from 'lucide-react-native';
+import { getStudentById, updateStudentLessons, updateStudentRecord, updateSpecificLesson } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import {
   QURAN_SURAHS,
@@ -96,6 +100,24 @@ export default function LessonForm({ route, navigation }) {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
 
+  // Homework form expansion state
+  const [showHomeworkForm, setShowHomeworkForm] = useState(false);
+  const [hwFromAyah, setHwFromAyah] = useState('');
+  const [hwToAyah, setHwToAyah] = useState('');
+
+  // Pending homework reminder
+  const [showHomeworkReminder, setShowHomeworkReminder] = useState(false);
+  const [pendingHomework, setPendingHomework] = useState(null);
+  const [markingHomework, setMarkingHomework] = useState(false);
+
+  // Pulse animation for assign homework button
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  // Enable LayoutAnimation on Android
+  if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+  }
+
   // Load student data
   useEffect(() => {
     loadStudent();
@@ -110,30 +132,64 @@ export default function LessonForm({ route, navigation }) {
     }
   }, [previousLesson, lessonType]);
 
-  // Auto-enable homework when status is 'homework'
+  // Handle status changes – reset homework form & set up animations
   useEffect(() => {
+    // Reset homework form when status changes
+    setShowHomeworkForm(false);
+    setHomeworkEnabled(false);
+
     if (memorizationStatus === 'homework') {
+      // Auto-enable homework (legacy behavior for 'homework' status)
       setHomeworkEnabled(true);
+      setShowHomeworkForm(true);
       setHomeworkType('Memorization');
 
-      // Calculate due date: next day, or Saturday if Sunday
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
       tomorrow.setHours(0, 0, 0, 0);
-
-      if (tomorrow.getDay() === 0) { // Sunday
-        tomorrow.setDate(tomorrow.getDate() + 6); // Move to next Saturday
-      }
+      if (tomorrow.getDay() === 0) tomorrow.setDate(tomorrow.getDate() + 6);
 
       setSelectedDate(tomorrow);
-      const isoDate = tomorrow.toISOString().split('T')[0];
-      setHomeworkDueDate(isoDate);
-
-      // Set placeholder details with formatted date
+      setHomeworkDueDate(tomorrow.toISOString().split('T')[0]);
       const formattedDate = tomorrow.toLocaleDateString('en-US', {
         month: '2-digit', day: '2-digit', year: 'numeric'
       });
       setHomeworkDetails(`Lesson due on ${formattedDate}`);
+    }
+
+    // Auto-fill homework ayah range for 'passed' status
+    if (memorizationStatus === 'passed' && selectedSurah && toAyah) {
+      const surah = getSurahByNumber(selectedSurah);
+      const nextStart = parseInt(toAyah) + 1;
+      const maxAyah = surah?.ayahCount || nextStart;
+      if (nextStart <= maxAyah) {
+        setHwFromAyah(nextStart.toString());
+        setHwToAyah(Math.min(nextStart + 2, maxAyah).toString());
+      }
+    }
+  }, [memorizationStatus]);
+
+  // Pulse animation for not-passed / needs-help
+  useEffect(() => {
+    if (memorizationStatus === 'not passed' || memorizationStatus === 'needs help') {
+      const pulse = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 0.6,
+            duration: 1200,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1200,
+            useNativeDriver: true,
+          }),
+        ])
+      );
+      pulse.start();
+      return () => pulse.stop();
+    } else {
+      pulseAnim.setValue(1);
     }
   }, [memorizationStatus]);
 
@@ -147,8 +203,20 @@ export default function LessonForm({ route, navigation }) {
       const type = studentData.studyType || 'Quran';
       setLessonType(type);
 
-      // Get previous lesson
+      // Check for pending homework
       const lessons = studentData.lessons || [];
+      const pending = lessons.find(l =>
+        l.homework?.assigned &&
+        !l.homework?.status &&
+        l.homework?.status !== 'completed' &&
+        l.homework?.status !== 'needs_help'
+      );
+      if (pending) {
+        setPendingHomework(pending);
+        setShowHomeworkReminder(true);
+      }
+
+      // Get previous lesson
       if (lessons.length > 0) {
         setPreviousLesson(lessons[0]);
       }
@@ -157,6 +225,55 @@ export default function LessonForm({ route, navigation }) {
       navigation.goBack();
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Mark pending homework from the reminder modal
+  const handleMarkPendingHomework = async (status) => {
+    if (!pendingHomework) return;
+    try {
+      setMarkingHomework(true);
+
+      const homeworkUpdate = {
+        status: status,
+        ...(status === 'completed' && { completedAt: Timestamp.now() })
+      };
+
+      const updates = {
+        homework: {
+          ...pendingHomework.homework,
+          ...homeworkUpdate
+        }
+      };
+
+      // Also update memorization status when completed
+      if (status === 'completed' && pendingHomework.type === 'Quran' && pendingHomework.content) {
+        updates.content = {
+          ...pendingHomework.content,
+          memorization: 'passed',
+        };
+        updates.status = 'passed';
+      }
+
+      if (status === 'needs_help' && pendingHomework.type === 'Quran' && pendingHomework.content) {
+        updates.content = {
+          ...pendingHomework.content,
+          memorization: 'needs help',
+        };
+        updates.status = 'needs help';
+      }
+
+      await updateSpecificLesson(studentId, pendingHomework, updates);
+
+      // Close modal and reload student data so auto-fill picks up the new context
+      setShowHomeworkReminder(false);
+      setPendingHomework(null);
+      await loadStudent();
+    } catch (error) {
+      console.error('Error marking homework:', error);
+      Alert.alert('Error', 'Failed to update homework. Please try again.');
+    } finally {
+      setMarkingHomework(false);
     }
   };
 
@@ -295,8 +412,9 @@ export default function LessonForm({ route, navigation }) {
         note: teacherNotes,
       };
 
-      // Add homework if enabled (MUST be before type-specific saves!)
-      if (homeworkEnabled) {
+      // Add homework if enabled — but NOT for 'passed' status,
+      // because passed + homework creates a separate homework lesson entry
+      if (homeworkEnabled && memorizationStatus !== 'passed') {
         lessonData.homework = {
           assigned: true,
           type: homeworkType,
@@ -438,6 +556,30 @@ export default function LessonForm({ route, navigation }) {
           // Add lesson to history
           await updateStudentLessons(studentId, lessonData);
 
+          // If passed + homework with custom ayah range, save separate homework lesson
+          if (memorizationStatus === 'passed' && homeworkEnabled && hwFromAyah && hwToAyah) {
+            const hwLessonData = {
+              date: Timestamp.now(),
+              type: 'Quran',
+              content: {
+                surah: surah.name,
+                surahNumber: surah.number,
+                fromAyah: parseInt(hwFromAyah),
+                toAyah: parseInt(hwToAyah),
+                memorization: 'homework',
+              },
+              status: 'homework',
+              note: teacherNotes ? `HW: ${teacherNotes}` : '',
+              homework: {
+                assigned: true,
+                type: homeworkType || 'Memorization',
+                details: homeworkDetails || `Memorize Ayahs ${hwFromAyah}-${hwToAyah}`,
+                dueDate: homeworkDueDate,
+              },
+            };
+            await updateStudentLessons(studentId, hwLessonData);
+          }
+
         } catch (error) {
           console.error('Error saving Quran lesson:', error);
           throw new Error('Failed to complete lesson save. Please try again.');
@@ -493,6 +635,112 @@ export default function LessonForm({ route, navigation }) {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+
+      {/* Pending Homework Reminder Modal */}
+      <Modal
+        visible={showHomeworkReminder}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowHomeworkReminder(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.reminderModal, { backgroundColor: theme.card, ...theme.shadows.lg }]}>
+            {/* Header */}
+            <View style={styles.reminderHeader}>
+              <View style={[styles.reminderIconWrap, { backgroundColor: theme.warning + '15' }]}>
+                <Clock size={22} color={theme.warning} strokeWidth={2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.reminderTitle, { color: theme.primary }]}>Pending Homework</Text>
+                <Text style={[styles.reminderSubtitle, { color: theme.muted }]}>
+                  {student?.firstName || 'Student'} has unmarked homework
+                </Text>
+              </View>
+            </View>
+
+            {/* Lesson Card */}
+            {pendingHomework && (
+              <View style={[styles.reminderCard, { backgroundColor: theme.background, borderColor: theme.border }]}>
+                <View style={[styles.reminderBadge, { backgroundColor: theme.info + '15' }]}>
+                  <BookMarked size={14} color={theme.info} strokeWidth={2} />
+                  <Text style={[styles.reminderBadgeText, { color: theme.info }]}>
+                    {pendingHomework.type || 'Quran'}
+                  </Text>
+                </View>
+
+                <Text style={[styles.reminderContent, { color: theme.primary }]}>
+                  {formatLessonForDisplay(pendingHomework)}
+                </Text>
+
+                {pendingHomework.homework?.details && (
+                  <Text style={[styles.reminderDetails, { color: theme.muted }]}>
+                    {pendingHomework.homework.details}
+                  </Text>
+                )}
+
+                {pendingHomework.homework?.dueDate && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
+                    <Calendar size={13} color={theme.muted} />
+                    <Text style={[styles.reminderDue, { color: theme.muted }]}>
+                      Due: {pendingHomework.homework.dueDate}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Action Buttons */}
+            <Text style={[styles.reminderActionLabel, { color: theme.muted }]}>
+              Mark this homework as:
+            </Text>
+            <View style={styles.reminderActions}>
+              <TouchableOpacity
+                style={[styles.reminderBtn, { backgroundColor: theme.success + '15', borderColor: theme.success + '40' }]}
+                onPress={() => handleMarkPendingHomework('completed')}
+                disabled={markingHomework}
+                activeOpacity={0.7}
+              >
+                {markingHomework ? (
+                  <ActivityIndicator size="small" color={theme.success} />
+                ) : (
+                  <>
+                    <CheckCircle size={18} color={theme.success} strokeWidth={2.5} />
+                    <Text style={[styles.reminderBtnText, { color: theme.success }]}>Passed</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.reminderBtn, { backgroundColor: theme.error + '15', borderColor: theme.error + '40' }]}
+                onPress={() => handleMarkPendingHomework('needs_help')}
+                disabled={markingHomework}
+                activeOpacity={0.7}
+              >
+                {markingHomework ? (
+                  <ActivityIndicator size="small" color={theme.error} />
+                ) : (
+                  <>
+                    <AlertCircle size={18} color={theme.error} strokeWidth={2.5} />
+                    <Text style={[styles.reminderBtnText, { color: theme.error }]}>Needs Help</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            {/* Skip Button */}
+            <TouchableOpacity
+              style={styles.reminderSkip}
+              onPress={() => setShowHomeworkReminder(false)}
+              activeOpacity={0.6}
+            >
+              <Text style={[styles.reminderSkipText, { color: theme.muted }]}>
+                Skip for now
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* Minimal Floating Back Button */}
       <TouchableOpacity
         style={styles.floatingBackButton}
@@ -744,8 +992,101 @@ export default function LessonForm({ route, navigation }) {
           </View>
         </View>
 
-        {/* Homework Section - Hidden when status is 'passed' */}
-        {memorizationStatus !== 'passed' && (
+
+        {/* Complete Lesson Button */}
+        {!showHomeworkForm && (
+          <TouchableOpacity
+            style={[
+              styles.completeButton,
+              { backgroundColor: theme.secondaryGreen },
+              submitting && styles.buttonDisabled
+            ]}
+            onPress={() => {
+              Alert.alert(
+                'Complete Lesson',
+                'Are you sure you want to submit this lesson?',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Submit', onPress: handleSubmit },
+                ]
+              );
+            }}
+            disabled={submitting}
+            activeOpacity={0.8}
+          >
+            {submitting ? (
+              <ActivityIndicator size="small" color={theme.white} />
+            ) : (
+              <>
+                <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
+                <Text style={[styles.completeButtonText, { color: theme.white }]}>Complete Lesson</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {/* Assign Homework Button (visible when not already expanded and status allows it) */}
+        {!showHomeworkForm && memorizationStatus !== 'homework' && (
+          <Animated.View style={{ opacity: pulseAnim }}>
+            <TouchableOpacity
+              style={[
+                styles.assignHomeworkButton,
+                {
+                  backgroundColor: (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
+                    ? theme.warning + '15'
+                    : theme.info + '15',
+                  borderColor: (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
+                    ? theme.warning + '40'
+                    : theme.info + '40',
+                }
+              ]}
+              onPress={() => {
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setShowHomeworkForm(true);
+                setHomeworkEnabled(true);
+                if (!homeworkType) setHomeworkType('Memorization');
+
+                // Auto-fill homework ayahs for 'passed' status
+                if (memorizationStatus === 'passed' && selectedSurah && toAyah) {
+                  const surah = getSurahByNumber(selectedSurah);
+                  const nextStart = parseInt(toAyah) + 1;
+                  const maxAyah = surah?.ayahCount || nextStart;
+                  if (nextStart <= maxAyah) {
+                    setHwFromAyah(nextStart.toString());
+                    setHwToAyah(Math.min(nextStart + 2, maxAyah).toString());
+                  }
+                }
+
+                // Auto-fill due date if not set
+                if (!homeworkDueDate) {
+                  const tomorrow = new Date();
+                  tomorrow.setDate(tomorrow.getDate() + 1);
+                  tomorrow.setHours(0, 0, 0, 0);
+                  if (tomorrow.getDay() === 0) tomorrow.setDate(tomorrow.getDate() + 6);
+                  setSelectedDate(tomorrow);
+                  setHomeworkDueDate(tomorrow.toISOString().split('T')[0]);
+                }
+              }}
+              activeOpacity={0.7}
+            >
+              <Calendar size={20} color={
+                (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
+                  ? theme.warning : theme.info
+              } strokeWidth={2} />
+              <Text style={[styles.assignHomeworkButtonText, {
+                color: (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
+                  ? theme.warning : theme.info
+              }]}>
+                {memorizationStatus === 'passed'
+                  ? 'Assign Next Lesson as Homework'
+                  : 'Assign This Lesson as Homework'}
+              </Text>
+            </TouchableOpacity>
+          </Animated.View>
+        )}
+
+        {/* Expanded Homework Form */}
+        {showHomeworkForm && (
           <View style={styles.section}>
             <Text style={[styles.sectionLabel, { color: theme.muted }]}>HOMEWORK ASSIGNMENT</Text>
             <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
@@ -754,140 +1095,193 @@ export default function LessonForm({ route, navigation }) {
                   <Calendar size={18} color={theme.info} strokeWidth={2} />
                 </View>
                 <Text style={[styles.sectionTitle, { color: theme.primary }]}>Homework</Text>
+                {memorizationStatus !== 'homework' && (
+                  <TouchableOpacity
+                    style={{ marginLeft: 'auto', padding: 4 }}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setShowHomeworkForm(false);
+                      setHomeworkEnabled(false);
+                    }}
+                  >
+                    <Text style={{ color: theme.muted, fontSize: 13, fontWeight: '600' }}>Cancel</Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
-              <CustomSwitch
-                label="Assign Homework"
-                value={homeworkEnabled}
-                onValueChange={setHomeworkEnabled}
-              />
-
-              {homeworkEnabled && (
-                <View style={styles.homeworkFields}>
-                  <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.info + '10', borderLeftColor: theme.info }]}>
-                    <CheckCircle size={14} color={theme.info} />
-                    <Text style={[styles.homeworkActiveText, { color: theme.info }]}>
-                      Homework is enabled for this lesson
+              {/* Ayah inputs — ONLY for passed status */}
+              {memorizationStatus === 'passed' && (
+                <View style={{ marginBottom: 12 }}>
+                  <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.secondaryGreen + '10', borderLeftColor: theme.secondaryGreen }]}>
+                    <CheckCircle size={14} color={theme.secondaryGreen} />
+                    <Text style={[styles.homeworkActiveText, { color: theme.secondaryGreen }]}>
+                      Assign next ayahs as homework
                     </Text>
                   </View>
-
-                  <CustomPicker
-                    label="Homework Type"
-                    value={homeworkType}
-                    options={HOMEWORK_TYPES}
-                    onValueChange={setHomeworkType}
-                    placeholder="Select type"
-                    error={errors.homeworkType}
-                  />
-
-                  <CustomInput
-                    label="Assignment Details"
-                    value={homeworkDetails}
-                    onChangeText={setHomeworkDetails}
-                    placeholder="Describe what the student should practice..."
-                    multiline
-                    error={errors.homeworkDetails}
-                    inputAccessoryViewID="done_accessory"
-                  />
-
-                  {/* Date Picker Field */}
-                  <View style={styles.datePickerContainer}>
-                    <Text style={[styles.label, { color: theme.primary }]}>Due Date *</Text>
-                    <TouchableOpacity
-                      style={[styles.datePickerButton, {
-                        backgroundColor: theme.card,
-                        borderColor: errors.homeworkDueDate ? theme.error : theme.border,
-                      }]}
-                      onPress={() => setShowDatePicker(true)}
-                    >
-                      <Calendar size={20} color={theme.primary} />
-                      <Text style={[styles.datePickerText, { color: homeworkDueDate ? theme.primary : theme.muted }]}>
-                        {homeworkDueDate || 'Select due date'}
-                      </Text>
-                    </TouchableOpacity>
-                    {errors.homeworkDueDate && (
-                      <Text style={[styles.errorText, { color: theme.error }]}>
-                        {errors.homeworkDueDate}
-                      </Text>
-                    )}
-                  </View>
-
-                  {/* Date Picker - iOS with Done Button */}
-                  {showDatePicker && Platform.OS === 'ios' && (
-                    <View style={[styles.datePickerWrapper, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                      <View style={[styles.datePickerHeader, { borderBottomColor: theme.border }]}>
-                        <TouchableOpacity onPress={() => setShowDatePicker(false)}>
-                          <Text style={[styles.datePickerDoneText, { color: theme.primary }]}>Done</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <DateTimePicker
-                        value={selectedDate}
-                        mode="date"
-                        display="spinner"
-                        themeVariant={theme.isDark ? 'dark' : 'light'}
-                        onChange={(event, date) => {
-                          if (date) {
-                            setSelectedDate(date);
-                            const formatted = date.toISOString().split('T')[0];
-                            setHomeworkDueDate(formatted);
-                          }
-                        }}
-                        minimumDate={(() => {
-                          const today = new Date();
-                          today.setHours(0, 0, 0, 0);
-                          return today;
-                        })()}
+                  <View style={styles.ayahRow}>
+                    <View style={styles.ayahField}>
+                      <CustomInput
+                        label="From Ayah"
+                        value={hwFromAyah}
+                        onChangeText={setHwFromAyah}
+                        placeholder="1"
+                        keyboardType="number-pad"
+                        inputAccessoryViewID="done_accessory"
                       />
                     </View>
-                  )}
-
-                  {/* Date Picker - Android */}
-                  {showDatePicker && Platform.OS === 'android' && (
-                    <DateTimePicker
-                      value={selectedDate}
-                      mode="date"
-                      display="default"
-                      onChange={(event, date) => {
-                        setShowDatePicker(false);
-                        if (date) {
-                          setSelectedDate(date);
-                          const formatted = date.toISOString().split('T')[0];
-                          setHomeworkDueDate(formatted);
-                        }
-                      }}
-                      minimumDate={(() => {
-                        const today = new Date();
-                        today.setHours(0, 0, 0, 0);
-                        return today;
-                      })()}
-                    />
-                  )}
+                    <View style={styles.ayahDivider}>
+                      <View style={[styles.ayahConnector, { backgroundColor: theme.border }]} />
+                    </View>
+                    <View style={styles.ayahField}>
+                      <CustomInput
+                        label="To Ayah"
+                        value={hwToAyah}
+                        onChangeText={setHwToAyah}
+                        placeholder="7"
+                        keyboardType="number-pad"
+                        inputAccessoryViewID="done_accessory"
+                      />
+                    </View>
+                  </View>
                 </View>
+              )}
+
+              {/* Status hint for not-passed / needs-help */}
+              {(memorizationStatus === 'not passed' || memorizationStatus === 'needs help') && (
+                <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.warning + '10', borderLeftColor: theme.warning, marginBottom: 12 }]}>
+                  <AlertCircle size={14} color={theme.warning} />
+                  <Text style={[styles.homeworkActiveText, { color: theme.warning }]}>
+                    Current lesson range will be assigned as homework
+                  </Text>
+                </View>
+              )}
+
+              <CustomPicker
+                label="Homework Type"
+                value={homeworkType}
+                options={HOMEWORK_TYPES}
+                onValueChange={setHomeworkType}
+                placeholder="Select type"
+                error={errors.homeworkType}
+              />
+
+              <CustomInput
+                label="Assignment Details"
+                value={homeworkDetails}
+                onChangeText={setHomeworkDetails}
+                placeholder="Describe what the student should practice..."
+                multiline
+                error={errors.homeworkDetails}
+                inputAccessoryViewID="done_accessory"
+              />
+
+              {/* Date Picker Field */}
+              <View style={styles.datePickerContainer}>
+                <Text style={[styles.label, { color: theme.primary }]}>Due Date *</Text>
+                <TouchableOpacity
+                  style={[styles.datePickerButton, {
+                    backgroundColor: theme.card,
+                    borderColor: errors.homeworkDueDate ? theme.error : theme.border,
+                  }]}
+                  onPress={() => setShowDatePicker(true)}
+                >
+                  <Calendar size={20} color={theme.primary} />
+                  <Text style={[styles.datePickerText, { color: homeworkDueDate ? theme.primary : theme.muted }]}>
+                    {homeworkDueDate || 'Select due date'}
+                  </Text>
+                </TouchableOpacity>
+                {errors.homeworkDueDate && (
+                  <Text style={[styles.errorText, { color: theme.error }]}>
+                    {errors.homeworkDueDate}
+                  </Text>
+                )}
+              </View>
+
+              {/* Date Picker - iOS with Done Button */}
+              {showDatePicker && Platform.OS === 'ios' && (
+                <View style={[styles.datePickerWrapper, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <View style={[styles.datePickerHeader, { borderBottomColor: theme.border }]}>
+                    <TouchableOpacity onPress={() => setShowDatePicker(false)}>
+                      <Text style={[styles.datePickerDoneText, { color: theme.primary }]}>Done</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <DateTimePicker
+                    value={selectedDate}
+                    mode="date"
+                    display="spinner"
+                    themeVariant={theme.isDark ? 'dark' : 'light'}
+                    onChange={(event, date) => {
+                      if (date) {
+                        setSelectedDate(date);
+                        setHomeworkDueDate(date.toISOString().split('T')[0]);
+                      }
+                    }}
+                    minimumDate={(() => {
+                      const today = new Date();
+                      today.setHours(0, 0, 0, 0);
+                      return today;
+                    })()}
+                  />
+                </View>
+              )}
+
+              {/* Date Picker - Android */}
+              {showDatePicker && Platform.OS === 'android' && (
+                <DateTimePicker
+                  value={selectedDate}
+                  mode="date"
+                  display="default"
+                  onChange={(event, date) => {
+                    setShowDatePicker(false);
+                    if (date) {
+                      setSelectedDate(date);
+                      setHomeworkDueDate(date.toISOString().split('T')[0]);
+                    }
+                  }}
+                  minimumDate={(() => {
+                    const today = new Date();
+                    today.setHours(0, 0, 0, 0);
+                    return today;
+                  })()}
+                />
               )}
             </View>
           </View>
         )}
 
-        {/* Complete Button */}
-        <TouchableOpacity
-          style={[
-            styles.completeButton,
-            { backgroundColor: theme.secondaryGreen },
-            submitting && styles.buttonDisabled
-          ]}
-          onPress={handleSubmit}
-          disabled={submitting}
-          activeOpacity={0.8}
-        >
-          {submitting ? (
-            <ActivityIndicator size="small" color={theme.white} />
-          ) : (
-            <>
-              <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
-              <Text style={[styles.completeButtonText, { color: theme.white }]}>Complete Lesson</Text>
-            </>
-          )}
-        </TouchableOpacity>
+        {/* Complete Lesson Button (bottom, when homework form is open) */}
+        {showHomeworkForm && (
+          <TouchableOpacity
+            style={[
+              styles.completeButton,
+              { backgroundColor: theme.secondaryGreen },
+              submitting && styles.buttonDisabled
+            ]}
+            onPress={() => {
+              Alert.alert(
+                'Submit Lesson',
+                showHomeworkForm
+                  ? 'Submit this lesson with the homework assignment?'
+                  : 'Are you sure you want to submit this lesson?',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Submit', onPress: handleSubmit },
+                ]
+              );
+            }}
+            disabled={submitting}
+            activeOpacity={0.8}
+          >
+            {submitting ? (
+              <ActivityIndicator size="small" color={theme.white} />
+            ) : (
+              <>
+                <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
+                <Text style={[styles.completeButtonText, { color: theme.white }]}>Complete & Assign Homework</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        )}
       </ScrollView>
 
       <KeyboardDoneButton />
@@ -1240,11 +1634,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 16,
-    borderRadius: 14,
-    marginTop: 12,
-    marginBottom: 8,
-    gap: 8,
+    paddingVertical: 18,
+    borderRadius: 16,
+    marginTop: 20,
+    marginBottom: 12,
+    gap: 10,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -1264,5 +1658,127 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: {
     opacity: 0.6,
+  },
+  assignHomeworkButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    borderRadius: 14,
+    marginTop: 0,
+    marginBottom: 16,
+    gap: 8,
+    borderWidth: 1.5,
+  },
+  assignHomeworkButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  // Pending Homework Reminder Modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  reminderModal: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 20,
+    padding: 24,
+  },
+  reminderHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 20,
+  },
+  reminderIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reminderTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  reminderSubtitle: {
+    fontSize: 13,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  reminderCard: {
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    marginBottom: 18,
+  },
+  reminderBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    gap: 5,
+    marginBottom: 10,
+  },
+  reminderBadgeText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  reminderContent: {
+    fontSize: 16,
+    fontWeight: '600',
+    lineHeight: 22,
+    marginBottom: 4,
+  },
+  reminderDetails: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 4,
+  },
+  reminderDue: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  reminderActionLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 10,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  reminderActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 16,
+  },
+  reminderBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 12,
+    gap: 8,
+    borderWidth: 1.5,
+  },
+  reminderBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  reminderSkip: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  reminderSkipText: {
+    fontSize: 14,
+    fontWeight: '500',
   },
 });

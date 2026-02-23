@@ -1,15 +1,19 @@
 import React, { useContext, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, ActivityIndicator, Alert, Modal, Platform, TextInput, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, ActivityIndicator, Alert, Modal, Platform, TextInput, RefreshControl, Vibration } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Settings, BookOpen, Users, GraduationCap, Bell, Shield, Plus, UserPlus, DollarSign, AlertCircle, X, ChevronLeft, ChevronRight, CheckCircle, Download, FileText, Search, Send, Trash2, Activity, Sparkles, Server, Database } from 'lucide-react-native';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { db, getFamilyPaidMarks, setFamilyPaidMark, createAnnouncement, getAllAnnouncements, deleteAnnouncement, getAllTeachers, getAllStudents, updateTeacherProfile, deleteTeacher } from '../services/firebase.js';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
+import { readCacheStale, writeCache } from '../utils/cacheUtils';
+
+const ADMIN_STATS_CACHE_KEY = '@admin_stats_cache';
+const ADMIN_ANNOUNCEMENTS_CACHE_KEY = '@admin_announcements_cache';
 
 export default function AdminHome() {
   const { theme } = useTheme();
@@ -29,6 +33,8 @@ export default function AdminHome() {
   const [systemInsightsModalVisible, setSystemInsightsModalVisible] = useState(false);
   const [isGeneratingInsights, setIsGeneratingInsights] = useState(false);
   const [systemInsightsText, setSystemInsightsText] = useState('');
+  const [insightItems, setInsightItems] = useState([]);
+  const [dismissedInsights, setDismissedInsights] = useState([]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -39,13 +45,23 @@ export default function AdminHome() {
 
   const onRefresh = React.useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([loadStats(), loadAnnouncements()]);
+    await Promise.all([loadStats(true), loadAnnouncements(true)]);
     setRefreshing(false);
   }, []);
 
-  const loadStats = async () => {
+  const loadStats = async (forceRefresh = false) => {
     try {
-      setLoading(true);
+      // Show cached stats instantly
+      if (!forceRefresh) {
+        const cached = await readCacheStale(ADMIN_STATS_CACHE_KEY);
+        if (cached) {
+          setStats(cached.data);
+          setLoading(false);
+          if (!cached.isStale) return;
+        }
+      }
+
+      setLoading(prev => forceRefresh ? prev : true);
 
       // Get students count
       const studentsSnap = await getDocs(collection(db, 'students'));
@@ -65,12 +81,21 @@ export default function AdminHome() {
         query(collection(db, 'behaviorIncidents'), where('month', '==', monthKey))
       );
 
-      setStats({
+      // Create a set of valid student IDs to filter out orphaned incidents
+      const validStudentIds = new Set();
+      studentsSnap.docs.forEach(doc => validStudentIds.add(doc.id));
+
+      const validIncidentsCount = incidentsSnap.docs.filter(doc => validStudentIds.has(doc.data().studentId)).length;
+
+      const newStats = {
         students: studentsSnap.size,
         teachers: teachersSnap.size,
         classes: classesSnap.size,
-        incidents: incidentsSnap.size,
-      });
+        incidents: validIncidentsCount,
+      };
+
+      setStats(newStats);
+      await writeCache(ADMIN_STATS_CACHE_KEY, newStats);
     } catch (error) {
       console.error('Error loading stats:', error);
     } finally {
@@ -85,6 +110,7 @@ export default function AdminHome() {
   const generateAIInsights = async () => {
     try {
       setIsGeneratingInsights(true);
+      setDismissedInsights([]);
 
       // Simulate API delay for "AI" work
       await new Promise(resolve => setTimeout(resolve, 2000));
@@ -93,26 +119,55 @@ export default function AdminHome() {
       const studentTeacherRatio = stats.teachers > 0 ? (stats.students / stats.teachers).toFixed(1) : 0;
       const classOccupancy = stats.classes > 0 ? (stats.students / stats.classes).toFixed(1) : 0;
 
-      const insights = `
-# System Analysis
-Based on current data, your school is operating with ${stats.students} active students across ${stats.classes} classes.
+      const items = [
+        {
+          id: 'ratio',
+          type: 'info',
+          title: 'Teacher Ratio',
+          text: `${studentTeacherRatio} students per teacher across ${stats.classes} classes.`,
+        },
+        {
+          id: 'class_size',
+          type: 'info',
+          title: 'Class Size',
+          text: `Average ${classOccupancy} students per class.`,
+        },
+      ];
 
-## Key Metrics
-- **Teacher Ratio:** ${studentTeacherRatio} students per teacher
-- **Class Size:** Avg ${classOccupancy} students per class
-- **Incidents:** ${stats.incidents} reported this month
+      if (studentTeacherRatio > 15) {
+        items.push({
+          id: 'high_ratio',
+          type: 'warning',
+          title: 'High Student-Teacher Ratio',
+          text: 'Consider hiring more teachers to reduce class sizes.',
+        });
+      }
 
-## Recommendations
-${studentTeacherRatio > 15
-          ? "• Consider hiring more teachers to reduce class sizes."
-          : "• Teacher-to-student ratio is excellent."}
-${stats.incidents > 5
-          ? "• Review behavior policies due to rising incidents."
-          : "• Disciplinary records show a positive trend."}
-• Ensure all class schedules are updated for the upcoming term.
-      `.trim();
+      if (stats.incidents > 5) {
+        items.push({
+          id: 'incidents_high',
+          type: 'critical',
+          title: 'Rising Incidents',
+          text: `${stats.incidents} incidents reported this month. Review behavior policies.`,
+        });
+      } else {
+        items.push({
+          id: 'incidents_low',
+          type: 'info',
+          title: 'Discipline',
+          text: `${stats.incidents} incidents this month. Disciplinary records show a positive trend.`,
+        });
+      }
 
-      setSystemInsightsText(insights);
+      items.push({
+        id: 'schedule',
+        type: 'info',
+        title: 'Schedule Reminder',
+        text: 'Ensure all class schedules are updated for the upcoming term.',
+      });
+
+      setInsightItems(items);
+      setSystemInsightsText('generated');
 
     } catch (error) {
       Alert.alert("Error", "Failed to generate insights.");
@@ -210,6 +265,16 @@ ${stats.incidents > 5
     return nameParts.length > 1 ? nameParts[nameParts.length - 1] : student.name;
   };
 
+  // Format 10-digit phone digits into (XXX) XXX-XXXX
+  const formatPhoneDisplay = (code) => {
+    if (!code) return '';
+    const digits = code.replace(/\D/g, '');
+    if (digits.length === 10) {
+      return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+    }
+    return code;
+  };
+
   // Get grouped family data
   const getFamiliesData = () => {
     const grouped = {};
@@ -298,7 +363,7 @@ ${stats.incidents > 5
       const families = getFamiliesData();
       const header = 'Family Code,Family Name,Students Count,Status,Period\n';
       const rows = families.map(f =>
-        `"${f.familyCode}","${f.displayName}",${f.studentCount},${f.isPaid ? 'Paid' : 'Unpaid'},"${paymentPeriod}"`
+        `"${formatPhoneDisplay(f.familyCode)}","${f.displayName}",${f.studentCount},${f.isPaid ? 'Paid' : 'Unpaid'},"${paymentPeriod}"`
       ).join('\n');
 
       const csvContent = header + rows;
@@ -354,7 +419,7 @@ ${stats.incidents > 5
               </tr>
               ${families.map(f => `
                 <tr>
-                  <td>${f.familyCode}</td>
+                  <td>${formatPhoneDisplay(f.familyCode)}</td>
                   <td>${f.displayName}</td>
                   <td>${f.studentCount}</td>
                   <td class="${f.isPaid ? 'paid' : 'unpaid'}">${f.isPaid ? 'PAID' : 'Unpaid'}</td>
@@ -407,6 +472,7 @@ ${stats.incidents > 5
     suspendedStudents: []
   });
   const [loadingBehavior, setLoadingBehavior] = useState(false);
+  const [recentIncidents, setRecentIncidents] = useState([]);
 
   // System Insights Modal State
   const [insightsModalVisible, setInsightsModalVisible] = useState(false);
@@ -534,6 +600,35 @@ ${stats.incidents > 5
         suspendedStudents: suspendedList
       });
 
+      // Fetch recent incidents
+      try {
+        const incidentsQuery = query(
+          collection(db, 'behaviorIncidents'),
+          orderBy('createdAt', 'desc'),
+          limit(30)
+        );
+        const incidentsSnap = await getDocs(incidentsQuery);
+        const incidents = incidentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+        // Attach student names from allStudentsData
+        const studentMap = {};
+        allStudentsData.forEach(s => {
+          studentMap[s.id] = s.name || `${s.firstName || ''} ${s.lastName || ''}`.trim();
+        });
+
+        // Filter out incidents for deleted students and add student name
+        const validIncidents = incidents
+          .filter(inc => !!studentMap[inc.studentId]) // Only keep if student exists
+          .map(inc => ({
+            ...inc,
+            studentName: studentMap[inc.studentId]
+          }));
+
+        setRecentIncidents(validIncidents);
+      } catch (err) {
+        console.error('Error loading recent incidents:', err);
+      }
+
     } catch (error) {
       console.error('Error loading behavior stats:', error);
     } finally {
@@ -559,12 +654,22 @@ ${stats.incidents > 5
     }
   }, [announcementModalVisible]);
 
-  const loadAnnouncements = async () => {
+  const loadAnnouncements = async (forceRefresh = false) => {
     try {
+      if (!forceRefresh) {
+        const cached = await readCacheStale(ADMIN_ANNOUNCEMENTS_CACHE_KEY);
+        if (cached) {
+          setAnnouncements(cached.data);
+          setLoadingAnnouncements(false);
+          if (!cached.isStale) return;
+        }
+      }
+
       setLoadingAnnouncements(true);
       const data = await getAllAnnouncements();
-      // Sort: Newest first
-      setAnnouncements(data.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
+      const sorted = data.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      setAnnouncements(sorted);
+      await writeCache(ADMIN_ANNOUNCEMENTS_CACHE_KEY, sorted);
     } catch (error) {
       console.error('Error loading announcements:', error);
     } finally {
@@ -864,9 +969,62 @@ ${stats.incidents > 5
                   </View>
                 ) : systemInsightsText ? (
                   <View>
-                    <Text style={[styles.aiContent, { color: theme.primary }]}>{systemInsightsText}</Text>
+                    {insightItems
+                      .filter(item => !dismissedInsights.includes(item.id))
+                      .map((item) => (
+                        <TouchableOpacity
+                          key={item.id}
+                          activeOpacity={0.8}
+                          onLongPress={() => {
+                            Vibration.vibrate(50);
+                            Alert.alert(
+                              'Dismiss Insight',
+                              `Remove "${item.title}" from the list?`,
+                              [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                  text: 'Remove',
+                                  style: 'destructive',
+                                  onPress: () => setDismissedInsights(prev => [...prev, item.id]),
+                                },
+                              ]
+                            );
+                          }}
+                          delayLongPress={400}
+                          style={[
+                            styles.insightItemCard,
+                            {
+                              backgroundColor: item.type === 'critical' ? theme.error + '10' :
+                                item.type === 'warning' ? theme.warning + '10' :
+                                  theme.info + '10',
+                              borderColor: item.type === 'critical' ? theme.error + '30' :
+                                item.type === 'warning' ? theme.warning + '30' :
+                                  theme.info + '30',
+                            }
+                          ]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.insightItemTitle, {
+                              color: item.type === 'critical' ? theme.error :
+                                item.type === 'warning' ? theme.warning :
+                                  theme.info
+                            }]}>
+                              {item.type === 'critical' ? '🚨' : item.type === 'warning' ? '⚠️' : 'ℹ️'} {item.title}
+                            </Text>
+                            <Text style={[styles.insightItemText, { color: theme.primary }]}>
+                              {item.text}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      ))}
+                    {insightItems.filter(item => !dismissedInsights.includes(item.id)).length === 0 && (
+                      <View style={{ alignItems: 'center', paddingVertical: 20 }}>
+                        <CheckCircle size={32} color={theme.success} />
+                        <Text style={[{ color: theme.muted, marginTop: 8, fontSize: 14 }]}>All insights reviewed</Text>
+                      </View>
+                    )}
                     <TouchableOpacity
-                      style={[styles.regenerateButton, { borderColor: '#8B5CF6' }]}
+                      style={[styles.regenerateButton, { borderColor: '#8B5CF6', marginTop: 16 }]}
                       onPress={generateAIInsights}
                     >
                       <Text style={{ color: '#8B5CF6', fontWeight: '600' }}>Regenerate Analysis</Text>
@@ -1281,6 +1439,58 @@ ${stats.incidents > 5
                       <Text style={[styles.allClearTitle, { color: theme.success }]}>No Suspended Students</Text>
                       <Text style={[styles.allClearSubtitle, { color: theme.muted }]}>All students are in good standing</Text>
                     </View>
+                  )}
+
+                  {/* Recent Incidents */}
+                  <Text style={[styles.sectionHeading, { color: theme.muted, marginTop: 24 }]}>RECENT INCIDENTS</Text>
+                  {recentIncidents.length === 0 ? (
+                    <View style={[styles.allClearSection, { backgroundColor: theme.success + '10', borderColor: theme.success + '20' }]}>
+                      <CheckCircle size={32} color={theme.success} />
+                      <Text style={[styles.allClearTitle, { color: theme.success }]}>No Recent Incidents</Text>
+                      <Text style={[styles.allClearSubtitle, { color: theme.muted }]}>All students are behaving well</Text>
+                    </View>
+                  ) : (
+                    recentIncidents.map((incident) => (
+                      <TouchableOpacity
+                        key={incident.id}
+                        style={[styles.incidentCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+                        activeOpacity={0.7}
+                        onPress={() => {
+                          setBehaviorModalVisible(false);
+                          navigation.navigate('BehaviorView', { studentId: incident.studentId });
+                        }}
+                      >
+                        <View style={styles.incidentRow}>
+                          <View style={[styles.incidentDot, {
+                            backgroundColor: incident.level === 'major' ? theme.error :
+                              incident.level === 'moderate' ? theme.warning : theme.info
+                          }]} />
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.incidentStudentName, { color: theme.primary }]}>
+                              {incident.studentName}
+                            </Text>
+                            <Text style={[styles.incidentBehavior, { color: theme.muted }]} numberOfLines={1}>
+                              {incident.levelLabel || incident.level} — {incident.behaviorLabel || incident.behaviorId}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <View style={[styles.scoreBadge, {
+                              backgroundColor: incident.level === 'major' ? theme.error : theme.warning
+                            }]}>
+                              <Text style={styles.scoreBadgeText}>-{incident.pointsDeducted}</Text>
+                            </View>
+                            <Text style={[styles.incidentDate, { color: theme.muted }]}>
+                              {incident.createdAt ? new Date(incident.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}
+                            </Text>
+                          </View>
+                        </View>
+                        {incident.description ? (
+                          <Text style={[styles.incidentDesc, { color: theme.muted }]} numberOfLines={2}>
+                            {incident.description}
+                          </Text>
+                        ) : null}
+                      </TouchableOpacity>
+                    ))
                   )}
                 </>
               )}
@@ -1913,5 +2123,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 12,
     borderWidth: 1,
-  }
+  },
+  // Incident List Styles
+  incidentCard: {
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+  },
+  incidentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  incidentDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  incidentStudentName: {
+    fontSize: 15,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  incidentBehavior: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  incidentDate: {
+    fontSize: 11,
+    marginTop: 4,
+  },
+  incidentDesc: {
+    fontSize: 12,
+    marginTop: 8,
+    paddingLeft: 22,
+    lineHeight: 18,
+  },
+  // Insight Item Styles
+  insightItemCard: {
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+  },
+  insightItemHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  insightItemTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  insightItemText: {
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  insightDismissButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

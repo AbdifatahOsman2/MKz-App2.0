@@ -442,7 +442,7 @@ export const validateAyahRange = (surahNumber, fromAyah, toAyah) => {
  * @returns {string} Formatted string for display
  */
 export const formatSurahDisplay = (surah) => {
-  return `${surah.number}. ${surah.name} (${surah.ayahCount} ayahs)`;
+  return `${surah.number}. ${surah.name}  ${surah.arabic} (${surah.ayahCount} ayahs)`;
 };
 
 /**
@@ -567,11 +567,13 @@ export const formatLessonForDisplay = (lesson) => {
     const statusLabel = content.newStatus || lesson.status || 'N/A';
     return `${categoryLabel}: ${statusLabel}`;
   } else if (lesson.type === 'Quran') {
-    const surah = content.surah || 'Unknown';
+    const surahName = content.surah || 'Unknown';
+    const surahObj = content.surahNumber ? getSurahByNumber(content.surahNumber) : null;
+    const arabicName = surahObj?.arabic || '';
     const from = content.fromAyah || '?';
     const to = content.toAyah || '?';
     const status = content.memorization || lesson.status || '';
-    return `${surah}, Ayah ${from}-${to} (${status})`;
+    return `${surahName} ${arabicName}, Ayah ${from}-${to} (${status})`;
   }
 
   return 'Unknown lesson type';

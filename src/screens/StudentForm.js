@@ -16,8 +16,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CustomPicker } from '../components/form/CustomPicker';
 import { CustomInput } from '../components/form/CustomInput';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
-import { User, ChevronLeft, CheckCircle, UserPlus, BookOpen, Phone, Users } from 'lucide-react-native';
-import { createStudentRecord, getTeacherClasses, getAllClasses } from '../services/firebase.js';
+import { User, ChevronLeft, CheckCircle, UserPlus, BookOpen, Phone, Users, Info } from 'lucide-react-native';
+import { createStudentRecord, getTeacherClasses, getAllClasses, getStudentsByPhone } from '../services/firebase.js';
 
 const STUDY_TYPES = [
   { value: 'Quran', label: 'Quran' },
@@ -56,6 +56,10 @@ export default function StudentForm({ navigation }) {
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
+  // Existing family detection
+  const [existingFamily, setExistingFamily] = useState(null);
+  const [checkingPhone, setCheckingPhone] = useState(false);
+
   useEffect(() => {
     loadClasses();
   }, []);
@@ -81,6 +85,37 @@ export default function StudentForm({ navigation }) {
       setLoading(false);
     }
   };
+
+  // Debounced phone number check
+  useEffect(() => {
+    const digits = parentPhone.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setExistingFamily(null);
+      return;
+    }
+
+    setCheckingPhone(true);
+    const timer = setTimeout(async () => {
+      try {
+        const matches = await getStudentsByPhone(digits);
+        if (matches.length > 0) {
+          setExistingFamily({
+            familyCode: matches[0].familyCode,
+            parentName: matches[0].parentName,
+            students: matches.map(m => m.name),
+          });
+        } else {
+          setExistingFamily(null);
+        }
+      } catch (e) {
+        setExistingFamily(null);
+      } finally {
+        setCheckingPhone(false);
+      }
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [parentPhone]);
 
   const validateForm = () => {
     const newErrors = {};
@@ -125,9 +160,9 @@ export default function StudentForm({ navigation }) {
       // If no parent name provided, use last name
       const finalParentName = parentName.trim() || lastName.trim();
 
-      // Generate family code from last 4 digits of phone
+      // Generate family code from full phone digits
       const phoneDigits = parentPhone.replace(/\D/g, '');
-      const familyCode = phoneDigits.slice(-4);
+      const familyCode = phoneDigits;
 
       // Get teacher ID from the selected class if possible
       const selectedClass = classes.find(c => c.id === selectedClassId);
@@ -333,8 +368,32 @@ export default function StudentForm({ navigation }) {
                   <Text style={[styles.errorText, { color: theme.error }]}>{errors.parentPhone}</Text>
                 )}
                 <Text style={[styles.helperText, { color: theme.muted }]}>
-                  Last 4 digits will be used as family code
+                  Phone number will be used as family login code
                 </Text>
+
+                {/* Existing family detection prompt */}
+                {checkingPhone && (
+                  <View style={[styles.familyPrompt, { backgroundColor: theme.info + '10', borderColor: theme.info + '30' }]}>
+                    <ActivityIndicator size="small" color={theme.info} />
+                    <Text style={[styles.familyPromptText, { color: theme.muted }]}>Checking...</Text>
+                  </View>
+                )}
+                {!checkingPhone && existingFamily && (
+                  <View style={[styles.familyPrompt, { backgroundColor: theme.info + '10', borderColor: theme.info + '30' }]}>
+                    <Info size={16} color={theme.info} />
+                    <View style={styles.familyPromptContent}>
+                      <Text style={[styles.familyPromptText, { color: theme.primary }]}>
+                        This number belongs to <Text style={{ fontWeight: '700' }}>{existingFamily.parentName || 'a family'}</Text> (code: {existingFamily.familyCode})
+                      </Text>
+                      <Text style={[styles.familyPromptSub, { color: theme.muted }]}>
+                        Existing: {existingFamily.students.join(', ')}
+                      </Text>
+                      <Text style={[styles.familyPromptSub, { color: theme.info }]}>
+                        This student will be added to the same family.
+                      </Text>
+                    </View>
+                  </View>
+                )}
               </View>
             </View>
           </View>
@@ -613,5 +672,29 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginTop: 6,
     fontStyle: 'italic',
+  },
+  // Family detection prompt
+  familyPrompt: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 10,
+  },
+  familyPromptContent: {
+    flex: 1,
+  },
+  familyPromptText: {
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 18,
+  },
+  familyPromptSub: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 4,
+    lineHeight: 17,
   },
 });

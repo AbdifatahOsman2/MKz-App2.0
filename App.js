@@ -1,10 +1,17 @@
-import React, { useContext, useState, useEffect } from 'react';
+import React, { useContext, useState, useEffect, useRef } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { View, ActivityIndicator } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
+
+// Notifications
+import {
+  registerForPushNotifications,
+  setupForegroundNotificationHandler,
+  setupNotificationResponseHandler,
+} from './src/services/notificationService';
 
 // Fonts - Sans for UI & Body
 import { useFonts, IBMPlexSans_400Regular, IBMPlexSans_500Medium } from '@expo-google-fonts/ibm-plex-sans';
@@ -16,6 +23,10 @@ import { UserProvider, UserContext } from './src/context/UserContext';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { colors } from './src/theme/colors';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+// i18n — must import before screens
+import './src/i18n/i18n';
+import { loadSavedLanguage } from './src/i18n/i18n';
 
 // Components
 import LiquidGlassTabBar from './src/components/LiquidGlassTabBar';
@@ -141,12 +152,40 @@ const AppContent = () => {
   const { user, isLoading: userLoading } = useContext(UserContext);
   const { theme, isDark, isLoading: themeLoading } = useTheme();
   const [isFirstLaunch, setIsFirstLaunch] = useState(null);
+  const navigationRef = useRef(null);
 
   useEffect(() => {
     AsyncStorage.getItem('@has_seen_onboarding').then(value => {
       setIsFirstLaunch(value === null);
     });
+    loadSavedLanguage();
   }, []);
+
+  // Register push notifications & set up listeners when user is logged in
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    // Register push token (saves to Firestore for Cloud Functions to read)
+    registerForPushNotifications(user.uid);
+
+    // Show banner when notification arrives while app is open
+    const unsubForeground = setupForegroundNotificationHandler((notification) => {
+      // Intentionally left empty
+    });
+
+    // Handle notification taps — navigate to relevant screen
+    const unsubResponse = setupNotificationResponseHandler((response) => {
+      const data = response.notification.request.content.data;
+      if (navigationRef.current && data?.screen) {
+        navigationRef.current.navigate(data.screen, data.params || {});
+      }
+    });
+
+    return () => {
+      unsubForeground();
+      unsubResponse();
+    };
+  }, [user?.uid]);
 
   const isLoading = userLoading || themeLoading || isFirstLaunch === null;
 
@@ -161,7 +200,7 @@ const AppContent = () => {
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
-      <NavigationContainer>
+      <NavigationContainer ref={navigationRef}>
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           {!user ? (
             // Auth Stack

@@ -1,4 +1,5 @@
 import React, { useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -48,11 +49,15 @@ import {
 } from '../services/firebase.js';
 
 const NOTES_STORAGE_KEY = '@teacher_notes';
+const CLASSES_CACHE_KEY = '@teacher_classes_cache';
+const BEHAVIOR_CACHE_KEY = '@teacher_behavior_cache';
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 export default function TeacherHome() {
   const { theme } = useTheme();
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
+  const { t } = useTranslation();
 
   // State
   const [classes, setClasses] = useState([]);
@@ -101,19 +106,58 @@ export default function TeacherHome() {
   const announcementModalScale = useRef(new Animated.Value(0.9)).current;
   const announcementModalOpacity = useRef(new Animated.Value(0)).current;
 
+  // Cache helpers
+  const readCache = async (key) => {
+    try {
+      const raw = await AsyncStorage.getItem(key);
+      if (!raw) return null;
+      const { data, timestamp } = JSON.parse(raw);
+      if (Date.now() - timestamp > CACHE_TTL_MS) return null; // stale
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeCache = async (key, data) => {
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify({ data, timestamp: Date.now() }));
+    } catch { }
+  };
+
+  const clearCache = async (...keys) => {
+    try { await AsyncStorage.multiRemove(keys); } catch { }
+  };
+
   // Load data
-  const loadClasses = useCallback(async () => {
-    if (user?.uid) {
-      setLoading(true);
-      try {
-        const teacherClasses = await getTeacherClasses(user.uid);
-        setClasses(teacherClasses);
-      } catch (error) {
-        // console.warn('Failed to load classes:', error.message);
-      } finally {
+  const loadClasses = useCallback(async ({ forceRefresh = false } = {}) => {
+    if (!user?.uid) { setLoading(false); return; }
+
+    // 1. Paint from cache immediately (unless force refresh)
+    if (!forceRefresh) {
+      const cached = await readCache(CLASSES_CACHE_KEY);
+      if (cached) {
+        setClasses(cached);
         setLoading(false);
+        // Then fetch fresh in background (no loading spinner)
+        try {
+          const fresh = await getTeacherClasses(user.uid);
+          setClasses(fresh);
+          await writeCache(CLASSES_CACHE_KEY, fresh);
+        } catch { }
+        return;
       }
-    } else {
+    }
+
+    // 2. No cache (cold start) or force refresh — show spinner
+    setLoading(true);
+    try {
+      const teacherClasses = await getTeacherClasses(user.uid);
+      setClasses(teacherClasses);
+      await writeCache(CLASSES_CACHE_KEY, teacherClasses);
+    } catch (error) {
+      // silent
+    } finally {
       setLoading(false);
     }
   }, [user]);
@@ -127,9 +171,20 @@ export default function TeacherHome() {
     }
   }, []);
 
-  const loadBehaviorStats = useCallback(async () => {
+  const loadBehaviorStats = useCallback(async ({ forceRefresh = false } = {}) => {
     if (!classes || classes.length === 0) return;
 
+    // 1. Paint from cache immediately
+    if (!forceRefresh) {
+      const cached = await readCache(BEHAVIOR_CACHE_KEY);
+      if (cached) {
+        setBehaviorStats(cached);
+        // Background refresh
+        // (falls through to fetch below, but we don't show any indicator)
+      }
+    }
+
+    // 2. Fetch from Firebase
     try {
       let totalStudents = 0;
       let totalScore = 0;
@@ -145,7 +200,6 @@ export default function TeacherHome() {
           suspendedCount += summary.suspendedCount;
           needsImprovementCount += summary.needsImprovementCount;
 
-          // Add students at risk (score < 70) to the list
           summary.students
             .filter((s) => s.score < 70)
             .forEach((s) =>
@@ -155,20 +209,21 @@ export default function TeacherHome() {
                 classId: classItem.id,
               })
             );
-        } catch (e) {
-          // console.warn(`Failed to load behavior for class ${classItem.name}:`, e.message);
-        }
+        } catch (e) { }
       }
 
-      setBehaviorStats({
+      const stats = {
         totalStudents,
         suspendedCount,
         needsImprovementCount,
         averageScore: totalStudents > 0 ? Math.round(totalScore / totalStudents) : 100,
         studentsAtRisk: studentsAtRisk.sort((a, b) => a.score - b.score).slice(0, 5),
-      });
+      };
+
+      setBehaviorStats(stats);
+      await writeCache(BEHAVIOR_CACHE_KEY, stats);
     } catch (error) {
-      // console.warn('Failed to load behavior stats:', error.message);
+      // silent
     }
   }, [classes]);
 
@@ -193,13 +248,15 @@ export default function TeacherHome() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    // Clear caches so we always get fresh data on manual pull-to-refresh
+    await clearCache(CLASSES_CACHE_KEY, BEHAVIOR_CACHE_KEY);
     await Promise.all([
-      loadClasses(),
+      loadClasses({ forceRefresh: true }),
       loadAnnouncements(),
       loadNotes(),
     ]);
     setRefreshing(false);
-  }, [loadClasses, loadAnnouncements, loadNotes]);
+  }, [loadClasses, loadAnnouncements]);
 
   // Islamic date helper
   const getIslamicDate = () => {
@@ -592,7 +649,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
             <View style={styles.headerLeft}>
               <Image source={require('../../assets/icon.png')} style={styles.appIcon} resizeMode="contain" />
               <View>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Welcome back,</Text>
+                <Text style={[theme.typography.caption, { color: theme.muted }]}>{t('greetings.welcomeBack')}</Text>
                 <Text style={[theme.typography.h1, { color: theme.primary }]}>{user?.name || 'Teacher'}</Text>
               </View>
             </View>
@@ -611,7 +668,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                 <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
                   <Calendar size={20} color={theme.secondaryGreen} />
                   <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                    Today's Date
+                    {t('teacherHome.todaysDate')}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -645,14 +702,14 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                 <Text style={[theme.typography.h1, { color: theme.primary, marginTop: theme.spacing.sm }]}>
                   {behaviorStats.totalStudents}
                 </Text>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Students</Text>
+                <Text style={[theme.typography.caption, { color: theme.muted }]}>{t('teacherHome.students')}</Text>
               </View>
               <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
                 <BookOpen size={24} color={theme.secondaryGreen} />
                 <Text style={[theme.typography.h1, { color: theme.primary, marginTop: theme.spacing.sm }]}>
                   {classes.length}
                 </Text>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Classes</Text>
+                <Text style={[theme.typography.caption, { color: theme.muted }]}>{t('teacherHome.classes')}</Text>
               </View>
             </View>
           </Animated.View>
@@ -663,7 +720,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
               <View style={[styles.behaviorSection, { backgroundColor: theme.card, borderColor: theme.border }]}>
                 <View style={styles.behaviorHeader}>
                   <ClipboardList size={20} color={theme.primary} />
-                  <Text style={[theme.typography.h3, { color: theme.primary, marginLeft: 8 }]}>Behavior Overview</Text>
+                  <Text style={[theme.typography.h3, { color: theme.primary, marginLeft: 8 }]}>{t('teacherHome.behaviorOverview')}</Text>
                 </View>
 
                 {/* Stats Row */}
@@ -672,17 +729,17 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                     <Text style={[styles.behaviorStatValue, { color: theme.success || '#22C55E' }]}>
                       {behaviorStats.averageScore}
                     </Text>
-                    <Text style={[theme.typography.caption, { color: theme.muted }]}>Avg Score</Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted }]}>{t('teacherHome.avgScore')}</Text>
                   </View>
                   <View style={styles.behaviorStatItem}>
                     <Text style={[styles.behaviorStatValue, { color: theme.error }]}>{behaviorStats.suspendedCount}</Text>
-                    <Text style={[theme.typography.caption, { color: theme.muted }]}>Suspended</Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted }]}>{t('teacherHome.suspended')}</Text>
                   </View>
                   <View style={styles.behaviorStatItem}>
                     <Text style={[styles.behaviorStatValue, { color: '#F97316' }]}>
                       {behaviorStats.needsImprovementCount}
                     </Text>
-                    <Text style={[theme.typography.caption, { color: theme.muted }]}>At Risk</Text>
+                    <Text style={[theme.typography.caption, { color: theme.muted }]}>{t('teacherHome.atRisk')}</Text>
                   </View>
                 </View>
 
@@ -690,7 +747,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                 {behaviorStats.studentsAtRisk.length > 0 ? (
                   <View style={styles.atRiskSection}>
                     <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
-                      Students Needing Attention
+                      {t('teacherHome.studentsNeedAttention')}
                     </Text>
                     {behaviorStats.studentsAtRisk.slice(0, 3).map((student) => (
                       <TouchableOpacity
@@ -730,7 +787,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                   <View style={[styles.allOkMessage, { backgroundColor: (theme.success || '#22C55E') + '10' }]}>
                     <CheckCircle size={20} color={theme.success || '#22C55E'} />
                     <Text style={[theme.typography.body, { color: theme.success || '#22C55E', marginLeft: 8 }]}>
-                      All students are doing well!
+                      {t('teacherHome.allDoingWell')}
                     </Text>
                   </View>
                 )}
@@ -741,7 +798,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
           {/* Quick Actions */}
           <Animated.View style={{ opacity: actionsAnim }}>
             <View style={styles.section}>
-              <Text style={[theme.typography.h2, { color: theme.primary, marginBottom: 16 }]}>Quick Actions</Text>
+              <Text style={[theme.typography.h2, { color: theme.primary, marginBottom: 16 }]}>{t('teacherHome.quickActions')}</Text>
               <View style={styles.quickActionsRow}>
                 <TouchableOpacity
                   style={[styles.quickActionCompact, { backgroundColor: theme.card }]}
@@ -751,7 +808,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                   <Animated.View style={{ transform: [{ scale: aiButtonScale }], alignItems: 'center' }}>
                     <Brain size={22} color={theme.secondaryGreen} strokeWidth={2} />
                     <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
-                      AI Insights
+                      {t('teacherHome.aiInsights')}
                     </Text>
                   </Animated.View>
                 </TouchableOpacity>
@@ -764,7 +821,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                   <Animated.View style={{ transform: [{ scale: addStudentButtonScale }], alignItems: 'center' }}>
                     <UserPlus size={22} color={theme.secondaryGreen} strokeWidth={2} />
                     <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
-                      Add Student
+                      {t('teacherHome.addStudent')}
                     </Text>
                   </Animated.View>
                 </TouchableOpacity>
@@ -777,7 +834,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                   <Animated.View style={{ transform: [{ scale: createClassButtonScale }], alignItems: 'center' }}>
                     <PlusCircle size={22} color={theme.secondaryGreen} strokeWidth={2} />
                     <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
-                      New Class
+                      {t('teacherHome.newClass')}
                     </Text>
                   </Animated.View>
                 </TouchableOpacity>
@@ -790,7 +847,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                   <Animated.View style={{ transform: [{ scale: notesButtonScale }], alignItems: 'center' }}>
                     <Edit2 size={22} color={theme.secondaryGreen} strokeWidth={2} />
                     <Text style={[theme.typography.caption, { color: theme.primary, marginTop: 6, fontSize: 11, fontWeight: '600' }]}>
-                      Notes
+                      {t('teacherHome.notes')}
                     </Text>
                   </Animated.View>
                 </TouchableOpacity>
@@ -836,7 +893,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                 <View style={[styles.notesModalContent, { backgroundColor: theme.card }]}>
                   {/* Header */}
                   <View style={[styles.notesModalHeader, { borderBottomColor: theme.border }]}>
-                    <Text style={[theme.typography.h2, { color: theme.primary, flex: 1 }]}>My Notes</Text>
+                    <Text style={[theme.typography.h2, { color: theme.primary, flex: 1 }]}>{t('teacherHome.myNotes')}</Text>
                     <TouchableOpacity
                       style={[styles.closeButton, { backgroundColor: theme.background }]}
                       onPress={() => {
@@ -863,7 +920,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                     >
                       <PlusCircle size={20} color={theme.secondaryGreen} />
                       <Text style={[theme.typography.body, { color: theme.secondaryGreen, marginLeft: 8, fontWeight: '600' }]}>
-                        Add New Note
+                        {t('teacherHome.addNewNote')}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -876,7 +933,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                           styles.noteInput,
                           { backgroundColor: theme.card, borderColor: theme.border, color: theme.primary },
                         ]}
-                        placeholder="Enter your note..."
+                        placeholder={t('teacherHome.enterNote')}
                         placeholderTextColor={theme.muted}
                         value={newNote}
                         onChangeText={setNewNote}
@@ -895,7 +952,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                             setIsAddingNote(false);
                           }}
                         >
-                          <Text style={[theme.typography.body, { color: theme.primary }]}>Cancel</Text>
+                          <Text style={[theme.typography.body, { color: theme.primary }]}>{t('common.cancel')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[styles.noteInputButton, { backgroundColor: theme.secondaryGreen }]}
@@ -905,7 +962,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                           }}
                         >
                           <Text style={[theme.typography.body, { color: theme.white, fontWeight: '600' }]}>
-                            {editingNoteIndex >= 0 ? 'Update' : 'Add'}
+                            {editingNoteIndex >= 0 ? t('common.update') : t('common.add')}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -921,9 +978,9 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                     {notes.length === 0 ? (
                       <View style={styles.emptyNotesState}>
                         <Edit2 size={48} color={theme.muted} />
-                        <Text style={[theme.typography.h3, { color: theme.muted, marginTop: 12 }]}>No notes yet</Text>
+                        <Text style={[theme.typography.h3, { color: theme.muted, marginTop: 12 }]}>{t('common.noNotes')}</Text>
                         <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4, textAlign: 'center' }]}>
-                          Tap "Add New Note" to create reminders or lesson plans
+                          {t('common.noNotesHint')}
                         </Text>
                       </View>
                     ) : (
@@ -968,7 +1025,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
         <View style={styles.aiModalOverlay}>
           <View style={[styles.aiModalContent, { backgroundColor: theme.card }]}>
             <View style={[styles.aiModalHeader, { borderBottomColor: theme.border }]}>
-              <Text style={[theme.typography.h2, { color: theme.primary, flex: 1 }]}>AI Class Insights</Text>
+              <Text style={[theme.typography.h2, { color: theme.primary, flex: 1 }]}>{t('teacherHome.aiClassInsights')}</Text>
               <TouchableOpacity
                 style={[styles.closeButton, { backgroundColor: theme.background }]}
                 onPress={() => {
@@ -988,10 +1045,10 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                     <Brain size={48} color={theme.secondaryGreen} />
                   </Animated.View>
                   <Text style={[theme.typography.h3, { color: theme.primary, marginTop: 16 }]}>
-                    Analyzing student data...
+                    {t('teacherHome.analyzingData')}
                   </Text>
                   <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4, textAlign: 'center' }]}>
-                    This may take a few moments
+                    {t('teacherHome.mayTakeMoment')}
                   </Text>
                 </View>
               ) : (
@@ -1012,7 +1069,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
         <View style={styles.announcementModalOverlay}>
           <View style={[styles.announcementModalContent, { backgroundColor: theme.card }]}>
             <View style={[styles.announcementModalHeader, { borderBottomColor: theme.border }]}>
-              <Text style={[theme.typography.h2, { color: theme.primary }]}>Announcements</Text>
+              <Text style={[theme.typography.h2, { color: theme.primary }]}>{t('teacherHome.announcements')}</Text>
               <TouchableOpacity
                 style={[styles.closeButton, { backgroundColor: theme.background }]}
                 onPress={() => setAnnouncementModalVisible(false)}
@@ -1029,9 +1086,9 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
               {announcements.length === 0 ? (
                 <View style={styles.emptyAnnouncementsContainer}>
                   <Bell size={48} color={theme.muted} />
-                  <Text style={[theme.typography.h3, { color: theme.muted, marginTop: 12 }]}>No Announcements</Text>
+                  <Text style={[theme.typography.h3, { color: theme.muted, marginTop: 12 }]}>{t('teacherHome.noAnnouncements')}</Text>
                   <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 4, textAlign: 'center' }]}>
-                    There are no announcements at this time
+                    {t('teacherHome.noAnnouncementsNow')}
                   </Text>
                 </View>
               ) : (
@@ -1091,7 +1148,7 @@ Keep each bullet point to 1-2 lines maximum. Use simple, clear language. Focus o
                               },
                             ]}
                           >
-                            {announcement.audience === 'both' ? 'Everyone' : 'Teachers'}
+                            {announcement.audience === 'both' ? t('common.everyone') : t('common.teachers')}
                           </Text>
                         </View>
                         <Text style={[theme.typography.caption, { color: theme.muted }]}>

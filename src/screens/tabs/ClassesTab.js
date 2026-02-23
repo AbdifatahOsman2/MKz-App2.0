@@ -14,6 +14,9 @@ import { UserContext } from '../../context/UserContext';
 import { getTeacherClasses, getAllClasses } from '../../services/firebase.js';
 import { Plus, Users, BookOpen, Calendar, Key, Copy, CheckCircle } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
+import { readCacheStale, writeCache } from '../../utils/cacheUtils';
+
+const CLASSES_CACHE_KEY = '@classes_tab_cache';
 
 export default function ClassesTab() {
   const { theme } = useTheme();
@@ -30,9 +33,21 @@ export default function ClassesTab() {
     }, [user])
   );
 
-  const loadClasses = async () => {
+  const loadClasses = async (forceRefresh = false) => {
     try {
-      setLoading(true);
+      const cacheKey = `${CLASSES_CACHE_KEY}_${user?.uid || 'anon'}`;
+
+      // Show cached data instantly
+      if (!forceRefresh) {
+        const cached = await readCacheStale(cacheKey);
+        if (cached) {
+          setClasses(cached.data);
+          setLoading(false);
+          if (!cached.isStale) return;
+        }
+      }
+
+      setLoading(prev => forceRefresh ? prev : true);
       let classesData = [];
 
       if (user?.type === 'teacher') {
@@ -42,6 +57,7 @@ export default function ClassesTab() {
       }
 
       setClasses(classesData);
+      await writeCache(cacheKey, classesData);
     } catch (error) {
       // Handle error silently
     } finally {
@@ -51,7 +67,7 @@ export default function ClassesTab() {
 
   const onRefresh = React.useCallback(async () => {
     setRefreshing(true);
-    await loadClasses();
+    await loadClasses(true);
     setRefreshing(false);
   }, [user]);
 

@@ -41,6 +41,7 @@ import {
   Trash2,
   CheckSquare,
   Square,
+  Plus,
 } from 'lucide-react-native';
 import {
   getStudentById,
@@ -61,7 +62,7 @@ import {
 } from '../utils/arabicData';
 
 export default function StudentView() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
   const route = useRoute();
@@ -245,13 +246,20 @@ export default function StudentView() {
         name: `${student.firstName || ''} ${student.lastName || ''}`.trim() || student.name,
       });
 
-      // Remove from old class if exists
+      // Remove from old class if it still exists (class may have been deleted)
       if (student.classId) {
-        const oldClassRef = doc(db, 'classes', student.classId);
-        await updateDoc(oldClassRef, {
-          students: arrayRemove(studentId),
-          updatedAt: new Date().toISOString(),
-        });
+        try {
+          const oldClassRef = doc(db, 'classes', student.classId);
+          const oldClassSnap = await getDoc(oldClassRef);
+          if (oldClassSnap.exists()) {
+            await updateDoc(oldClassRef, {
+              students: arrayRemove(studentId),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        } catch (e) {
+          // Old class was deleted — safe to continue with transfer
+        }
       }
 
       // Add to new class
@@ -596,6 +604,56 @@ export default function StudentView() {
           )}
         </View>
 
+        {/* Quick Actions - Only for Teachers/Admin */}
+        {isTeacher && (
+          <View style={styles.section}>
+            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
+              QUICK ACTIONS
+            </Text>
+            <View style={styles.actionsRow}>
+              <TouchableOpacity
+                style={[
+                  styles.actionButton,
+                  {
+                    backgroundColor: isDark
+                      ? theme.secondaryGreen + '20'
+                      : theme.secondaryGreen,
+                    borderWidth: isDark ? 1.5 : 0,
+                    borderColor: isDark ? theme.secondaryGreen + '40' : 'transparent',
+                  },
+                ]}
+                onPress={() => navigation.navigate('LessonForm', { studentId: student.id })}
+                activeOpacity={0.7}
+              >
+                <Plus size={20} color={isDark ? theme.secondaryGreen : theme.white} strokeWidth={2.5} />
+                <Text style={[theme.typography.body, { color: isDark ? theme.secondaryGreen : theme.white, marginLeft: 8, fontWeight: '600' }]}>
+                  Add Lesson
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionButton, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }]}
+                onPress={() => navigation.navigate('AttendanceView', { studentId: student.id })}
+                activeOpacity={0.7}
+              >
+                <Calendar size={20} color={theme.primary} />
+                <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
+                  Attendance
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity
+              style={[styles.actionButtonFull, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, marginTop: 12 }]}
+              onPress={() => navigation.navigate('BehaviorView', { studentId: student.id })}
+              activeOpacity={0.7}
+            >
+              <TrendingUp size={20} color={theme.primary} />
+              <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
+                View Behavior
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Progress Section */}
         <View style={styles.section}>
           <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
@@ -682,47 +740,6 @@ export default function StudentView() {
             );
           })()}
         </View>
-
-        {/* Quick Actions - Only for Teachers/Admin */}
-        {isTeacher && (
-          <View style={styles.section}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              QUICK ACTIONS
-            </Text>
-            <View style={styles.actionsRow}>
-              <TouchableOpacity
-                style={[styles.actionButton, { backgroundColor: theme.secondaryGreen }]}
-                onPress={() => navigation.navigate('LessonForm', { studentId: student.id })}
-                activeOpacity={0.7}
-              >
-                <BookOpen size={20} color={theme.white} />
-                <Text style={[theme.typography.body, { color: theme.white, marginLeft: 8, fontWeight: '600' }]}>
-                  Add Lesson
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.actionButton, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }]}
-                onPress={() => navigation.navigate('AttendanceView', { studentId: student.id })}
-                activeOpacity={0.7}
-              >
-                <Calendar size={20} color={theme.primary} />
-                <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                  Attendance
-                </Text>
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              style={[styles.actionButtonFull, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, marginTop: 12 }]}
-              onPress={() => navigation.navigate('BehaviorView', { studentId: student.id })}
-              activeOpacity={0.7}
-            >
-              <TrendingUp size={20} color={theme.primary} />
-              <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                View Behavior
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
 
         {/* Recent Lessons */}
         {recentLessons.length > 0 && (
@@ -905,38 +922,45 @@ export default function StudentView() {
           </View>
         </View>
 
-        {/* Transfer Student Button - Teachers Only */}
+        {/* Student Management Actions - Teachers & Admins */}
         {isTeacher && (
-          <TouchableOpacity
-            style={[styles.transferButtonBottom, { backgroundColor: theme.info }]}
-            onPress={handleOpenTransferModal}
-            activeOpacity={0.8}
-          >
-            <ArrowRightLeft size={20} color={theme.white} strokeWidth={2.5} />
-            <Text style={[styles.transferButtonBottomText, { color: theme.white }]}>
-              Transfer to Different Class
+          <View style={styles.managementSection}>
+            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
+              STUDENT MANAGEMENT
             </Text>
-          </TouchableOpacity>
-        )}
 
-        {/* Delete Button (Admin Only) */}
-        {user?.type === 'admin' && (
-          <TouchableOpacity
-            style={[
-              styles.deleteButton,
-              {
-                backgroundColor: theme.error + '08',
-                borderColor: theme.error + '30',
-              }
-            ]}
-            onPress={handleDeleteStudent}
-            activeOpacity={0.6}
-          >
-            <Trash2 size={18} color={theme.error} strokeWidth={2} />
-            <Text style={[styles.deleteButtonText, { color: theme.error }]}>
-              Delete Student
-            </Text>
-          </TouchableOpacity>
+            {/* Transfer */}
+            <TouchableOpacity
+              style={[styles.managementCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
+              onPress={handleOpenTransferModal}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.managementIconContainer, { backgroundColor: theme.info + '15' }]}>
+                <ArrowRightLeft size={20} color={theme.info} strokeWidth={2} />
+              </View>
+              <View style={styles.managementTextContainer}>
+                <Text style={[styles.managementLabel, { color: theme.primary }]}>Transfer Student</Text>
+                <Text style={[styles.managementDesc, { color: theme.muted }]}>Move to a different class</Text>
+              </View>
+              <ChevronRight size={18} color={theme.muted} strokeWidth={2} />
+            </TouchableOpacity>
+
+            {/* Delete */}
+            <TouchableOpacity
+              style={[styles.managementCard, { backgroundColor: theme.card, ...theme.shadows.sm, marginTop: 10 }]}
+              onPress={handleDeleteStudent}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.managementIconContainer, { backgroundColor: theme.error + '15' }]}>
+                <Trash2 size={20} color={theme.error} strokeWidth={2} />
+              </View>
+              <View style={styles.managementTextContainer}>
+                <Text style={[styles.managementLabel, { color: theme.error }]}>Delete Student</Text>
+                <Text style={[styles.managementDesc, { color: theme.muted }]}>Permanently remove all records</Text>
+              </View>
+              <ChevronRight size={18} color={theme.muted} strokeWidth={2} />
+            </TouchableOpacity>
+          </View>
         )}
       </ScrollView>
 
@@ -1531,33 +1555,34 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.3,
   },
-  // Transfer Button at Bottom
-  transferButtonBottom: {
+  // Student Management Section
+  managementSection: {
+    marginBottom: 32,
+  },
+  managementCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
     borderRadius: 14,
-    marginHorizontal: 20,
-    marginTop: 24,
-    marginBottom: 24,
-    gap: 10,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.2,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 6,
-      },
-    }),
+    padding: 16,
+    gap: 14,
   },
-  transferButtonBottomText: {
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0.3,
+  managementIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  managementTextContainer: {
+    flex: 1,
+  },
+  managementLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  managementDesc: {
+    fontSize: 12,
+    marginTop: 2,
   },
   // Transfer Modal Styles
   modalOverlay: {

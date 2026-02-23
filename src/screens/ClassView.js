@@ -32,8 +32,10 @@ import {
   Edit2,
   Trash2,
   LogOut,
+  RefreshCw,
+  ChevronRight,
 } from 'lucide-react-native';
-import { doc, getDoc, collection, query, where, getDocs, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, getDocs, updateDoc, deleteDoc, writeBatch, deleteField } from 'firebase/firestore';
 import { db, leaveSharedClass } from '../services/firebase.js';
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -181,6 +183,23 @@ export default function ClassView() {
           style: 'destructive',
           onPress: async () => {
             try {
+              // Clear classId from all students who belong to this class
+              const studentsQuery = query(
+                collection(db, 'students'),
+                where('classId', '==', classId)
+              );
+              const studentsSnap = await getDocs(studentsQuery);
+              if (studentsSnap.size > 0) {
+                const batch = writeBatch(db);
+                studentsSnap.docs.forEach(studentDoc => {
+                  batch.update(studentDoc.ref, {
+                    classId: deleteField(),
+                    updatedAt: new Date().toISOString(),
+                  });
+                });
+                await batch.commit();
+              }
+
               const classRef = doc(db, 'classes', classId);
               await deleteDoc(classRef);
 
@@ -189,6 +208,49 @@ export default function ClassView() {
             } catch (error) {
               console.error('Error deleting class:', error);
               Alert.alert('Error', 'Failed to delete class. Please try again.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSyncStudentCount = () => {
+    Alert.alert(
+      'Sync Student Count?',
+      'This will recalculate the enrolled count by checking which students actually belong to this class. Use this to fix inaccurate counts after manual Firebase edits.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sync',
+          onPress: async () => {
+            try {
+              setLoading(true);
+              // Query students whose classId matches this class
+              const studentsQuery = query(
+                collection(db, 'students'),
+                where('classId', '==', classId)
+              );
+              const studentsSnap = await getDocs(studentsQuery);
+              const realStudentIds = studentsSnap.docs.map(d => d.id);
+
+              // Overwrite the class students array with the real list
+              const classRef = doc(db, 'classes', classId);
+              await updateDoc(classRef, {
+                students: realStudentIds,
+                updatedAt: new Date().toISOString(),
+              });
+
+              await loadClassData();
+              Alert.alert(
+                'Synced!',
+                `Student count updated to ${realStudentIds.length} enrolled student${realStudentIds.length !== 1 ? 's' : ''}.`
+              );
+            } catch (error) {
+              console.error('Error syncing student count:', error);
+              Alert.alert('Error', 'Failed to sync student count. Please try again.');
+            } finally {
+              setLoading(false);
             }
           },
         },
@@ -452,6 +514,24 @@ export default function ClassView() {
 
         {/* Actions Section */}
         <View style={{ gap: 12, marginBottom: 20 }}>
+          {/* Sync Student Count Button (Admin only) */}
+          {user?.type === 'admin' && (
+            <TouchableOpacity
+              style={[styles.syncCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
+              onPress={handleSyncStudentCount}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.syncIconContainer, { backgroundColor: theme.info + '15' }]}>
+                <RefreshCw size={20} color={theme.info} strokeWidth={2} />
+              </View>
+              <View style={styles.syncTextContainer}>
+                <Text style={[styles.syncLabel, { color: theme.primary }]}>Sync Student Count</Text>
+                <Text style={[styles.syncDesc, { color: theme.muted }]}>Fix inaccurate enrollment numbers</Text>
+              </View>
+              <ChevronRight size={18} color={theme.muted} strokeWidth={2} />
+            </TouchableOpacity>
+          )}
+
           {/* Delete Button (Admin or Owner) */}
           {(user?.type === 'admin' || (user?.type === 'teacher' && classData.teacherId === user.uid)) && (
             <TouchableOpacity
@@ -755,9 +835,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   deleteButton: {
-    marginTop: 32,
-    marginBottom: 40,
-    marginHorizontal: 20,
+    marginTop: 8,
+    marginBottom: 0,
+    marginHorizontal: 0,
     paddingVertical: 16,
     paddingHorizontal: 24,
     borderRadius: 14,
@@ -770,5 +850,31 @@ const styles = StyleSheet.create({
   deleteButtonText: {
     fontSize: 16,
     fontWeight: '600',
+  },
+  syncCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    padding: 16,
+    gap: 14,
+    marginBottom: 4,
+  },
+  syncIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  syncTextContainer: {
+    flex: 1,
+  },
+  syncLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  syncDesc: {
+    fontSize: 12,
+    marginTop: 2,
   },
 });

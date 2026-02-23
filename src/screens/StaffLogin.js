@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -21,6 +22,7 @@ import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react-native';
 export default function StaffLogin() {
   const { theme } = useTheme();
   const navigation = useNavigation();
+  const { t } = useTranslation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,7 +34,7 @@ export default function StaffLogin() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     // Validation
     if (!email || !password) {
-      setError('Please enter email and password');
+      setError(t('auth.enterEmailPassword'));
       return;
     }
 
@@ -51,29 +53,29 @@ export default function StaffLogin() {
 
     } catch (error) {
       // Handle Firebase auth errors
-      let errorMessage = 'Login failed. Please try again.';
+      let errorMessage = t('auth.loginFailed');
 
       switch (error.code) {
         case 'auth/user-not-found':
-          errorMessage = 'No account found with this email';
+          errorMessage = t('auth.noAccount');
           break;
         case 'auth/wrong-password':
-          errorMessage = 'Incorrect password';
+          errorMessage = t('auth.wrongPassword');
           break;
         case 'auth/invalid-email':
-          errorMessage = 'Invalid email address';
+          errorMessage = t('auth.invalidEmail');
           break;
         case 'auth/user-disabled':
-          errorMessage = 'This account has been disabled';
+          errorMessage = t('auth.accountDisabled');
           break;
         case 'auth/network-request-failed':
-          errorMessage = 'Network error. Check your internet connection';
+          errorMessage = t('auth.networkError');
           break;
         case 'auth/too-many-requests':
-          errorMessage = 'Too many failed attempts. Please try again later';
+          errorMessage = t('auth.tooManyAttempts');
           break;
         case 'auth/invalid-credential':
-          errorMessage = 'Invalid credentials. Please check your email and password';
+          errorMessage = t('auth.invalidCredentials');
           break;
       }
 
@@ -104,10 +106,10 @@ export default function StaffLogin() {
 
         {/* Title */}
         <Text style={[theme.typography.h1, { color: theme.primary, textAlign: 'center', marginBottom: 8 }]}>
-          Staff Login
+          {t('auth.staffLogin')}
         </Text>
         <Text style={[theme.typography.body, { color: theme.muted, textAlign: 'center', marginBottom: 40 }]}>
-          Sign in to access your dashboard
+          {t('auth.staffLoginSubtitle')}
         </Text>
 
         {/* Login Card */}
@@ -125,13 +127,13 @@ export default function StaffLogin() {
           {/* Email Input */}
           <View style={styles.inputGroup}>
             <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
-              Email Address
+              {t('auth.emailAddress')}
             </Text>
             <View style={[styles.inputContainer, { backgroundColor: theme.background, borderColor: theme.border }]}>
               <Mail size={20} color={theme.muted} style={styles.inputIcon} />
               <TextInput
                 style={[styles.input, { color: theme.primary }]}
-                placeholder="your.email@example.com"
+                placeholder="email@example.com"
                 placeholderTextColor={theme.muted}
                 value={email}
                 onChangeText={(text) => {
@@ -149,13 +151,13 @@ export default function StaffLogin() {
           {/* Password Input */}
           <View style={styles.inputGroup}>
             <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
-              Password
+              {t('auth.password')}
             </Text>
             <View style={[styles.inputContainer, { backgroundColor: theme.background, borderColor: theme.border }]}>
               <Lock size={20} color={theme.muted} style={styles.inputIcon} />
               <TextInput
                 style={[styles.input, { color: theme.primary }]}
-                placeholder="Enter your password"
+                placeholder={t('auth.enterPassword')}
                 placeholderTextColor={theme.muted}
                 value={password}
                 onChangeText={(text) => {
@@ -199,7 +201,7 @@ export default function StaffLogin() {
               <ActivityIndicator color={theme.primary} />
             ) : (
               <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '700' }]}>
-                Sign In
+                {t('auth.signIn')}
               </Text>
             )}
           </TouchableOpacity>
@@ -215,9 +217,9 @@ export default function StaffLogin() {
           activeOpacity={0.7}
         >
           <Text style={[theme.typography.caption, { color: theme.muted }]}>
-            Are you a parent?{' '}
+            {t('auth.areYouParent')}{' '}
             <Text style={{ color: theme.secondaryGreen, fontWeight: '600' }}>
-              Use Family Code
+              {t('auth.useFamilyCode')}
             </Text>
           </Text>
         </TouchableOpacity>

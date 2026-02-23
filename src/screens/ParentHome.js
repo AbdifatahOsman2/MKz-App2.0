@@ -1,4 +1,5 @@
 import React, { useContext, useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -17,11 +18,16 @@ import { useNavigation } from '@react-navigation/native';
 import { Bell, Users, BookOpen, ChevronRight, Award, Calendar, Clock, X, ClipboardList } from 'lucide-react-native';
 import { collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
 import { db, getAllAnnouncements } from '../services/firebase.js';
+import { readCacheStale, writeCache } from '../utils/cacheUtils';
+
+const CHILDREN_CACHE_KEY = '@parent_children_cache';
+const ANNOUNCEMENTS_CACHE_KEY = '@parent_announcements_cache';
 
 export default function ParentHome() {
   const { theme } = useTheme();
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
+  const { t } = useTranslation();
 
   const [children, setChildren] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -32,9 +38,9 @@ export default function ParentHome() {
   // Get time-based greeting
   const getGreeting = () => {
     const hour = new Date().getHours();
-    if (hour >= 5 && hour < 12) return 'Good Morning';
-    if (hour >= 12 && hour < 17) return 'Good Afternoon';
-    return 'Good Evening';
+    if (hour >= 5 && hour < 12) return t('greetings.morning');
+    if (hour >= 12 && hour < 17) return t('greetings.afternoon');
+    return t('greetings.evening');
   };
 
   // Get time-based illustration
@@ -45,14 +51,27 @@ export default function ParentHome() {
     return require('../../assets/evening.png');
   };
 
-  // Load children data
-  const loadChildren = async () => {
+  // Load children data (SWR)
+  const loadChildren = async (forceRefresh = false) => {
     if (!user?.familyCode) {
       setLoading(false);
       return;
     }
 
     try {
+      const cacheKey = `${CHILDREN_CACHE_KEY}_${user.familyCode}`;
+
+      // Show cached data instantly
+      if (!forceRefresh) {
+        const cached = await readCacheStale(cacheKey);
+        if (cached) {
+          setChildren(cached.data);
+          setLoading(false);
+          if (!cached.isStale) return; // Fresh cache, skip network
+        }
+      }
+
+      // Fetch fresh from Firebase
       const studentsRef = collection(db, 'students');
       const q = query(studentsRef, where('familyCode', '==', user.familyCode));
       const snapshot = await getDocs(q);
@@ -63,6 +82,7 @@ export default function ParentHome() {
       }));
 
       setChildren(childrenData);
+      await writeCache(cacheKey, childrenData);
     } catch (error) {
       console.error('Error loading children:', error);
     } finally {
@@ -70,12 +90,20 @@ export default function ParentHome() {
     }
   };
 
-  // Load announcements for parents
-  const loadAnnouncements = async () => {
+  // Load announcements for parents (SWR)
+  const loadAnnouncements = async (forceRefresh = false) => {
     try {
-      // Only get announcements targeted at 'parents', 'both', or 'all'
+      if (!forceRefresh) {
+        const cached = await readCacheStale(ANNOUNCEMENTS_CACHE_KEY);
+        if (cached) {
+          setAnnouncements(cached.data);
+          if (!cached.isStale) return;
+        }
+      }
+
       const data = await getAllAnnouncements('parents');
       setAnnouncements(data || []);
+      await writeCache(ANNOUNCEMENTS_CACHE_KEY, data || []);
     } catch (error) {
       console.error('Error loading announcements:', error);
     }
@@ -88,7 +116,7 @@ export default function ParentHome() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([loadChildren(), loadAnnouncements()]);
+    await Promise.all([loadChildren(true), loadAnnouncements(true)]);
     setRefreshing(false);
   }, [user]);
 
@@ -156,7 +184,7 @@ export default function ParentHome() {
             </Text>
             {age && (
               <Text style={[styles.childAge, { color: theme.muted }]}>
-                {age} years old
+                {age} {t('common.yearsOld')}
               </Text>
             )}
           </View>
@@ -168,7 +196,7 @@ export default function ParentHome() {
                 borderColor: theme.info
               }]}>
                 <ClipboardList size={14} color={theme.info} strokeWidth={2.5} />
-                <Text style={[styles.homeworkBadgeText, { color: theme.info }]}>Homework</Text>
+                <Text style={[styles.homeworkBadgeText, { color: theme.info }]}>{t('parentHome.homework')}</Text>
               </View>
             )}
             <ChevronRight size={22} color={theme.muted} />
@@ -186,7 +214,7 @@ export default function ParentHome() {
               <BookOpen size={14} color={studyType === 'Arabic' ? theme.info : theme.secondaryGreen} />
             </View>
             <View>
-              <Text style={[styles.detailLabel, { color: theme.muted }]}>Program</Text>
+              <Text style={[styles.detailLabel, { color: theme.muted }]}>{t('parentHome.program')}</Text>
               <Text style={[styles.detailValue, { color: theme.primary }]}>{studyType}</Text>
             </View>
           </View>
@@ -197,7 +225,7 @@ export default function ParentHome() {
               <Award size={14} color={getScoreColor(behaviorScore)} />
             </View>
             <View>
-              <Text style={[styles.detailLabel, { color: theme.muted }]}>Behavior</Text>
+              <Text style={[styles.detailLabel, { color: theme.muted }]}>{t('parentHome.behavior')}</Text>
               <Text style={[styles.detailValue, { color: getScoreColor(behaviorScore) }]}>{behaviorScore}/100</Text>
             </View>
           </View>
@@ -209,7 +237,7 @@ export default function ParentHome() {
                 <Calendar size={14} color={theme.warning} />
               </View>
               <View>
-                <Text style={[styles.detailLabel, { color: theme.muted }]}>Last Lesson</Text>
+                <Text style={[styles.detailLabel, { color: theme.muted }]}>{t('parentHome.lastLesson')}</Text>
                 <Text style={[styles.detailValue, { color: theme.primary }]}>{lastLesson.date}</Text>
               </View>
             </View>
@@ -270,7 +298,7 @@ export default function ParentHome() {
           <View style={styles.sectionHeader}>
             <Users size={18} color={theme.primary} />
             <Text style={[styles.sectionTitle, { color: theme.primary }]}>
-              Your Children
+              {t('parentHome.yourChildren')}
             </Text>
             <View style={[styles.countBadge, { backgroundColor: theme.primary + '15' }]}>
               <Text style={[styles.countText, { color: theme.primary }]}>
@@ -291,7 +319,7 @@ export default function ParentHome() {
             <View style={[styles.emptyState, { backgroundColor: theme.card }]}>
               <Users size={32} color={theme.muted} />
               <Text style={[styles.emptyText, { color: theme.muted }]}>
-                No children found for your family code
+                {t('parentHome.noChildrenFound')}
               </Text>
             </View>
           )}
@@ -311,8 +339,8 @@ export default function ParentHome() {
         <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
           <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
             <View>
-              <Text style={[styles.modalTitle, { color: theme.primary }]}>Announcements</Text>
-              <Text style={[styles.modalSubtitle, { color: theme.muted }]}>From Al-Rahma Admin</Text>
+              <Text style={[styles.modalTitle, { color: theme.primary }]}>{t('parentHome.announcements')}</Text>
+              <Text style={[styles.modalSubtitle, { color: theme.muted }]}>{t('parentHome.fromAdmin')}</Text>
             </View>
             <TouchableOpacity
               style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
@@ -347,7 +375,7 @@ export default function ParentHome() {
               <View style={styles.noAnnouncements}>
                 <Bell size={48} color={theme.muted} strokeWidth={1.5} />
                 <Text style={[styles.noAnnouncementsText, { color: theme.muted }]}>
-                  No announcements yet
+                  {t('parentHome.noAnnouncements')}
                 </Text>
               </View>
             )}
@@ -520,11 +548,15 @@ const styles = StyleSheet.create({
   childCardBottom: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   detailItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
+    minWidth: '28%',
   },
   detailIcon: {
     width: 32,
@@ -537,10 +569,12 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     marginBottom: 2,
+    flexShrink: 1,
   },
   detailValue: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
   },
   emptyState: {
     padding: 32,

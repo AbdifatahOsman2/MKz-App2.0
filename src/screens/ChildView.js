@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
@@ -31,6 +32,7 @@ export default function ChildView() {
   const { theme } = useTheme();
   const navigation = useNavigation();
   const route = useRoute();
+  const { t } = useTranslation();
   const { studentId } = route.params;
 
   const [student, setStudent] = useState(null);
@@ -87,10 +89,10 @@ export default function ChildView() {
 
   // Get behavior status text
   const getBehaviorStatus = (score) => {
-    if (score >= 85) return 'Excellent';
-    if (score >= 70) return 'Good';
-    if (score >= 50) return 'Fair';
-    return 'Needs Improvement';
+    if (score >= 85) return t('childView.excellent');
+    if (score >= 70) return t('childView.good');
+    if (score >= 50) return t('childView.fair');
+    return t('childView.needsImprovement');
   };
 
   // Count lessons
@@ -119,7 +121,7 @@ export default function ChildView() {
         <View style={styles.loadingContainer}>
           <AlertCircle size={48} color={theme.error} />
           <Text style={[styles.errorText, { color: theme.primary }]}>
-            Child not found
+            {t('childView.childNotFound')}
           </Text>
         </View>
       </SafeAreaView>
@@ -161,7 +163,7 @@ export default function ChildView() {
           </Text>
           {age && (
             <Text style={[styles.studentAge, { color: theme.muted }]}>
-              {age} years old
+              {age} {t('common.yearsOld')}
             </Text>
           )}
 
@@ -204,7 +206,7 @@ export default function ChildView() {
           <View style={[styles.typeBadge, { backgroundColor: studyType === 'Arabic' ? theme.info + '15' : theme.secondaryGreen + '15' }]}>
             <BookOpen size={14} color={studyType === 'Arabic' ? theme.info : theme.secondaryGreen} />
             <Text style={[styles.typeBadgeText, { color: studyType === 'Arabic' ? theme.info : theme.secondaryGreen }]}>
-              {studyType} Program
+              {studyType} {t('common.program')}
             </Text>
           </View>
         </View>
@@ -219,7 +221,7 @@ export default function ChildView() {
             <Text style={[styles.statValue, { color: getScoreColor(behaviorScore) }]}>
               {behaviorScore}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>Behavior</Text>
+            <Text style={[styles.statLabel, { color: theme.muted }]}>{t('childView.behavior')}</Text>
           </View>
 
           {/* Lessons Count */}
@@ -230,7 +232,7 @@ export default function ChildView() {
             <Text style={[styles.statValue, { color: theme.secondaryGreen }]}>
               {lessonStats.total}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>Lessons</Text>
+            <Text style={[styles.statLabel, { color: theme.muted }]}>{t('childView.lessons')}</Text>
           </View>
 
           {/* Passed */}
@@ -241,14 +243,14 @@ export default function ChildView() {
             <Text style={[styles.statValue, { color: theme.success }]}>
               {lessonStats.passed}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>Passed</Text>
+            <Text style={[styles.statLabel, { color: theme.muted }]}>{t('childView.passed')}</Text>
           </View>
         </View>
 
         {/* Menu Items */}
         <View style={styles.menuSection}>
           <Text style={[styles.sectionLabel, { color: theme.muted }]}>
-            DETAILS
+            {t('common.details')}
           </Text>
 
           {/* View All Lessons */}
@@ -261,9 +263,9 @@ export default function ChildView() {
               <BookOpen size={22} color={theme.secondaryGreen} />
             </View>
             <View style={styles.menuContent}>
-              <Text style={[styles.menuTitle, { color: theme.primary }]}>Lesson History</Text>
+              <Text style={[styles.menuTitle, { color: theme.primary }]}>{t('childView.lessonHistory')}</Text>
               <Text style={[styles.menuSubtitle, { color: theme.muted }]}>
-                View all {lessonStats.total} lessons
+                {t('childView.viewAllLessons', { count: lessonStats.total })}
               </Text>
             </View>
             <ChevronRight size={22} color={theme.muted} />
@@ -279,9 +281,9 @@ export default function ChildView() {
               <Award size={22} color={getScoreColor(behaviorScore)} />
             </View>
             <View style={styles.menuContent}>
-              <Text style={[styles.menuTitle, { color: theme.primary }]}>Behavior Record</Text>
+              <Text style={[styles.menuTitle, { color: theme.primary }]}>{t('childView.behaviorRecord')}</Text>
               <Text style={[styles.menuSubtitle, { color: theme.muted }]}>
-                {getBehaviorStatus(behaviorScore)} standing
+                {getBehaviorStatus(behaviorScore)} {t('common.standing')}
               </Text>
             </View>
             <ChevronRight size={22} color={theme.muted} />
@@ -297,9 +299,9 @@ export default function ChildView() {
               <Calendar size={22} color={theme.info} />
             </View>
             <View style={styles.menuContent}>
-              <Text style={[styles.menuTitle, { color: theme.primary }]}>Attendance</Text>
+              <Text style={[styles.menuTitle, { color: theme.primary }]}>{t('childView.attendance')}</Text>
               <Text style={[styles.menuSubtitle, { color: theme.muted }]}>
-                View attendance history
+                {t('childView.viewAttendanceHistory')}
               </Text>
             </View>
             <ChevronRight size={22} color={theme.muted} />

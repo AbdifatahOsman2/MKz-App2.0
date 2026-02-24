@@ -6,6 +6,7 @@ import { useNavigation } from '@react-navigation/native';
 import {
     ChevronLeft,
     Mail,
+    Phone,
     ChevronDown,
     ChevronUp,
     Search,
@@ -37,7 +38,7 @@ export default function HelpSupport() {
                 {
                     id: 2,
                     question: 'I forgot my family code, what should I do?',
-                    answer: 'Contact your teacher or the school administrator to retrieve your family code. You can reach us at markazalnajah@gmail.com.'
+                    answer: 'Contact your teacher or the school administrator to retrieve your family code. You can reach us at masjidalrahmaphx@gmail.com.'
                 },
                 {
                     id: 3,
@@ -145,8 +146,8 @@ export default function HelpSupport() {
     })).filter(category => category.questions.length > 0);
 
     const handleEmailContact = () => {
-        const email = 'markazalnajah@gmail.com';
-        const subject = 'Alrahma Academy Support Request';
+        const email = 'masjidalrahmaphx@gmail.com';
+        const subject = 'Support Request';
         const body = 'Hello,\n\nI need help with:\n\n[Please describe your issue here]\n\nThank you!';
 
         const mailto = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -197,13 +198,27 @@ export default function HelpSupport() {
                     <MessageCircle size={28} color={theme.info} strokeWidth={2} />
                     <View style={styles.contactText}>
                         <Text style={[styles.contactTitle, { color: theme.primary }]}>
-                            Need Direct Help?
+                            Contact info
                         </Text>
+
+                        <TouchableOpacity
+                            onPress={() => Linking.openURL('tel:6022755493')}
+                            activeOpacity={0.7}
+                            style={{ marginBottom: 8 }}
+                        >
+                            <View style={styles.emailRow}>
+                                <Phone size={16} color={theme.info} strokeWidth={2} />
+                                <Text style={[styles.emailText, { color: theme.info }]}>
+                                    (602) 275-5493
+                                </Text>
+                            </View>
+                        </TouchableOpacity>
+
                         <TouchableOpacity onPress={handleEmailContact} activeOpacity={0.7}>
                             <View style={styles.emailRow}>
                                 <Mail size={16} color={theme.info} strokeWidth={2} />
                                 <Text style={[styles.emailText, { color: theme.info }]}>
-                                    markazalnajah@gmail.com
+                                    masjidalrahmaphx@gmail.com
                                 </Text>
                             </View>
                         </TouchableOpacity>

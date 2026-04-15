@@ -23,6 +23,7 @@ export default {
       }
     },
     android: {
+      package: "com.abdifatah.mkz",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#ffffff"
@@ -37,8 +38,6 @@ export default {
       eas: {
         projectId: "d9f1aad1-1d7e-4c7d-a4c5-a7e89e2aa602"
       },
-      // API Keys - Set via EAS secrets for production builds
-      // Run: eas secret:create --name GEMINI_API_KEY --value your_key_here
       geminiApiKey: process.env.GEMINI_API_KEY || ""
     },
     owner: "hygalac",

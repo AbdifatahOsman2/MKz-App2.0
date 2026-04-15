@@ -79,22 +79,28 @@ exports.onLessonAdded = onDocumentUpdated(
         const fromAyah = content.fromAyah;
         const toAyah = content.toAyah;
         const isPassed = newLesson.status === "passed" || content.memorization === "passed";
+        const hasNewHomework = newLesson.homework?.assigned;
 
-        if (isPassed) {
-            title = "🌟 Lesson Passed!";
-            if (surah && fromAyah && toAyah) {
-                body = `${studentName} has passed ayahs ${fromAyah}-${toAyah} of surah ${surah}.`;
-            } else {
-                body = `${studentName} has passed their ${newLesson.type || "recent"} lesson.`;
-            }
+        // Skip notifying for routine updates where no lesson was passed and no new homework was assigned
+        if (!isPassed && !hasNewHomework) {
+            console.log(`[onLessonAdded] Skipping routine update for ${studentName}`);
+            return null;
         }
 
-        if (newLesson.homework?.assigned) {
-            title = "📝 New Homework Assigned";
+        if (isPassed && !hasNewHomework) {
+            title = "🌟 Masha'Allah! Lesson Passed";
             if (surah && fromAyah && toAyah) {
-                body = `${studentName} has new ${newLesson.homework.type || "Quran"} homework: surah ${surah} ayahs ${fromAyah}-${toAyah}.`;
+                body = `Great news! ${studentName} has passed ayahs ${fromAyah}-${toAyah} of surah ${surah}.`;
             } else {
-                body = `${studentName} has new ${newLesson.homework.type || ""} homework.`;
+                body = `Great news! ${studentName} has passed their ${newLesson.type || "recent"} lesson.`;
+            }
+        } else if (hasNewHomework) {
+            // Priority given to homework assignment messaging when assigned
+            title = "📝 New Homework";
+            if (surah && fromAyah && toAyah) {
+                body = `${studentName} has new ${newLesson.homework.type || "Quran"} homework assigned: surah ${surah} ayahs ${fromAyah}-${toAyah}. May Allah make it easy!`;
+            } else {
+                body = `${studentName} has new ${newLesson.homework.type || ""} homework assigned. May Allah make it easy!`;
             }
         }
 
@@ -106,6 +112,7 @@ exports.onLessonAdded = onDocumentUpdated(
             .get();
 
         const messages = [];
+
         usersSnap.forEach((userDoc) => {
             const userData = userDoc.data();
             const token = userData.expoPushToken;
@@ -186,18 +193,18 @@ exports.onHomeworkUpdated = onDocumentUpdated(
         let body = "";
 
         if (hwStatus === "completed") {
-            title = "🌟 Homework Passed!";
+            title = "✨ Homework Completed!";
             if (surah && fromAyah && toAyah) {
-                body = `${studentName} has passed their ${updatedLesson.homework.type || "Quran"} homework on surah ${surah} ayahs ${fromAyah}-${toAyah}.`;
+                body = `Masha'Allah! ${studentName} has completed their ${updatedLesson.homework.type || "Quran"} homework on surah ${surah} ayahs ${fromAyah}-${toAyah}.`;
             } else {
-                body = `${studentName} has passed their ${updatedLesson.homework.type || ""} homework.`;
+                body = `Masha'Allah! ${studentName} has completed their ${updatedLesson.homework.type || ""} homework.`;
             }
         } else if (hwStatus === "needs_help") {
-            title = "⚠️ Homework Needs Help";
+            title = "🤝 Homework Support";
             if (surah && fromAyah && toAyah) {
-                body = `${studentName} needs help with their ${updatedLesson.homework.type || "Quran"} homework on surah ${surah} ayahs ${fromAyah}-${toAyah}.`;
+                body = `${studentName} needs a little extra help with their ${updatedLesson.homework.type || "Quran"} homework on surah ${surah} ayahs ${fromAyah}-${toAyah}. Let's work together to support them!`;
             } else {
-                body = `${studentName} needs help with their ${updatedLesson.homework.type || ""} homework.`;
+                body = `${studentName} needs a little extra help with their ${updatedLesson.homework.type || ""} homework. Let's work together to support them!`;
             }
         }
 
@@ -332,8 +339,8 @@ exports.onBehaviorIncidentCreated = onDocumentCreated(
             return null;
         }
 
-        const title = "⚠️ Behavior Alert";
-        const body = `${studentName} received a ${levelLabel || "behavior"} incident: ${behaviorLabel || ""} (-${pointsDeducted || 0} pts)`;
+        const title = "🌱 Behavior Update";
+        const body = `We have a small behavior update for ${studentName}: ${behaviorLabel || levelLabel || "Needs improvement"}. Please review in the app.`;
 
         // Find parent users with this familyCode
         const usersSnap = await db
@@ -468,8 +475,8 @@ exports.onChronicAbsence = onDocumentUpdated(
             return null;
         }
 
-        const title = "🚨 Attendance Alert";
-        const body = `${studentName} has been absent for ${afterStreak} consecutive classes. Please reach out to the school if you have any concerns.`;
+        const title = "🕌 We Miss You!";
+        const body = `As-salaamu alaykum! We noticed ${studentName} has missed a few classes recently. Please contact the madrasah when you have a moment so we can support you insha'Allah.`;
 
         // Find parent users with this familyCode
         const usersSnap = await db

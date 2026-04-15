@@ -23,7 +23,7 @@ import { CustomInput } from '../components/form/CustomInput';
 import { CustomSwitch } from '../components/form/CustomSwitch';
 import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 import { User, BookOpen, BookMarked, AlertCircle, CheckCircle, ChevronLeft, ChevronDown, Check, FileText, Calendar, ClipboardList, Award, TrendingUp, Edit2, Clock, XCircle } from 'lucide-react-native';
-import { getStudentById, updateStudentLessons, updateStudentRecord, updateSpecificLesson } from '../services/firebase.js';
+import { getStudentById, updateStudentLessons, updateStudentRecord, updateSpecificLesson, markAllPendingHomeworks } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import {
   QURAN_SURAHS,
@@ -47,17 +47,45 @@ import {
 
 const QURAN_STATUSES = [
   { value: 'passed', label: 'Passed' },
-  { value: 'not passed', label: 'Not Passed' },
   { value: 'needs help', label: 'Needs Help' },
   { value: 'homework', label: 'Homework' },
 ];
 
-const HOMEWORK_TYPES = [
-  { value: 'Reading', label: 'Reading' },
-  { value: 'Memorization', label: 'Memorization' },
-  { value: 'Writing', label: 'Writing' },
-  { value: 'Practice', label: 'Practice' },
-];
+// Smart weekend-aware due date:
+// Weekday (Mon-Fri) → next Saturday
+// Saturday          → next Sunday
+// Sunday            → next Saturday
+const getSmartDueDate = () => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day = today.getDay(); // 0=Sun,1=Mon,...,6=Sat
+  let daysUntilDue;
+  if (day === 6) {
+    // Saturday → Sunday
+    daysUntilDue = 1;
+  } else if (day === 0) {
+    // Sunday → next Saturday
+    daysUntilDue = 6;
+  } else {
+    // Mon-Fri → next Saturday
+    daysUntilDue = 6 - day;
+  }
+  const due = new Date(today);
+  due.setDate(today.getDate() + daysUntilDue);
+  return due;
+};
+
+const formatFriendlyDate = (date) => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((date - today) / (1000 * 60 * 60 * 24));
+  const dayName = date.toLocaleDateString('en-US', { weekday: 'long' });
+  const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (diffDays === 0) return `Today, ${dateStr}`;
+  if (diffDays === 1) return `Tomorrow, ${dateStr}`;
+  if (diffDays <= 6) return `This ${dayName}, ${dateStr}`;
+  return `${dayName}, ${dateStr}`;
+};
 
 export default function LessonForm({ route, navigation }) {
   const { theme } = useTheme();
@@ -105,9 +133,9 @@ export default function LessonForm({ route, navigation }) {
   const [hwFromAyah, setHwFromAyah] = useState('');
   const [hwToAyah, setHwToAyah] = useState('');
 
-  // Pending homework reminder
+  // Pending homework reminder — tracks ALL unresolved homework lessons
   const [showHomeworkReminder, setShowHomeworkReminder] = useState(false);
-  const [pendingHomework, setPendingHomework] = useState(null);
+  const [pendingHomeworks, setPendingHomeworks] = useState([]);
   const [markingHomework, setMarkingHomework] = useState(false);
 
   // Pulse animation for assign homework button
@@ -144,34 +172,27 @@ export default function LessonForm({ route, navigation }) {
       setShowHomeworkForm(true);
       setHomeworkType('Memorization');
 
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(0, 0, 0, 0);
-      if (tomorrow.getDay() === 0) tomorrow.setDate(tomorrow.getDate() + 6);
-
-      setSelectedDate(tomorrow);
-      setHomeworkDueDate(tomorrow.toISOString().split('T')[0]);
-      const formattedDate = tomorrow.toLocaleDateString('en-US', {
-        month: '2-digit', day: '2-digit', year: 'numeric'
-      });
-      setHomeworkDetails(`Lesson due on ${formattedDate}`);
+      const due = getSmartDueDate();
+      setSelectedDate(due);
+      setHomeworkDueDate(due.toISOString().split('T')[0]);
     }
 
-    // Auto-fill homework ayah range for 'passed' status
+    // Auto-fill homework ayah range for 'passed' status using current form's pace
     if (memorizationStatus === 'passed' && selectedSurah && toAyah) {
       const surah = getSurahByNumber(selectedSurah);
       const nextStart = parseInt(toAyah) + 1;
       const maxAyah = surah?.ayahCount || nextStart;
+      const currentCount = (fromAyah && toAyah) ? (parseInt(toAyah) - parseInt(fromAyah)) : 2;
       if (nextStart <= maxAyah) {
         setHwFromAyah(nextStart.toString());
-        setHwToAyah(Math.min(nextStart + 2, maxAyah).toString());
+        setHwToAyah(Math.min(nextStart + currentCount, maxAyah).toString());
       }
     }
   }, [memorizationStatus]);
 
-  // Pulse animation for not-passed / needs-help
+  // Pulse animation for needs-help
   useEffect(() => {
-    if (memorizationStatus === 'not passed' || memorizationStatus === 'needs help') {
+    if (memorizationStatus === 'needs help') {
       const pulse = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
@@ -203,16 +224,15 @@ export default function LessonForm({ route, navigation }) {
       const type = studentData.studyType || 'Quran';
       setLessonType(type);
 
-      // Check for pending homework
+      // Collect ALL lessons with unresolved homework
       const lessons = studentData.lessons || [];
-      const pending = lessons.find(l =>
+      const allPending = lessons.filter(l =>
         l.homework?.assigned &&
-        !l.homework?.status &&
         l.homework?.status !== 'completed' &&
         l.homework?.status !== 'needs_help'
       );
-      if (pending) {
-        setPendingHomework(pending);
+      if (allPending.length > 0) {
+        setPendingHomeworks(allPending);
         setShowHomeworkReminder(true);
       }
 
@@ -228,46 +248,17 @@ export default function LessonForm({ route, navigation }) {
     }
   };
 
-  // Mark pending homework from the reminder modal
+  // Mark ALL pending homeworks from the reminder modal — single atomic read+write
   const handleMarkPendingHomework = async (status) => {
-    if (!pendingHomework) return;
+    if (!pendingHomeworks.length) return;
     try {
       setMarkingHomework(true);
 
-      const homeworkUpdate = {
-        status: status,
-        ...(status === 'completed' && { completedAt: Timestamp.now() })
-      };
+      // Single read + single write — avoids Firestore stale-cache overwrite bug
+      await markAllPendingHomeworks(studentId, pendingHomeworks, status);
 
-      const updates = {
-        homework: {
-          ...pendingHomework.homework,
-          ...homeworkUpdate
-        }
-      };
-
-      // Also update memorization status when completed
-      if (status === 'completed' && pendingHomework.type === 'Quran' && pendingHomework.content) {
-        updates.content = {
-          ...pendingHomework.content,
-          memorization: 'passed',
-        };
-        updates.status = 'passed';
-      }
-
-      if (status === 'needs_help' && pendingHomework.type === 'Quran' && pendingHomework.content) {
-        updates.content = {
-          ...pendingHomework.content,
-          memorization: 'needs help',
-        };
-        updates.status = 'needs help';
-      }
-
-      await updateSpecificLesson(studentId, pendingHomework, updates);
-
-      // Close modal and reload student data so auto-fill picks up the new context
       setShowHomeworkReminder(false);
-      setPendingHomework(null);
+      setPendingHomeworks([]);
       await loadStudent();
     } catch (error) {
       console.error('Error marking homework:', error);
@@ -294,10 +285,11 @@ export default function LessonForm({ route, navigation }) {
     if (memorization === 'passed' && surahNumber && toAyah) {
       const next = getNextAyah(surahNumber, toAyah);
       if (next) {
+        // Smart range: match the previous lesson's ayah count
+        const prevCount = (fromAyah && toAyah) ? (toAyah - (fromAyah || 1)) : 2;
         setSelectedSurah(next.surah);
         setFromAyah(next.ayah.toString());
-        // Default to 3 ayahs range
-        const endAyah = Math.min(next.ayah + 2, getSurahByNumber(next.surah)?.ayahCount || next.ayah);
+        const endAyah = Math.min(next.ayah + prevCount, getSurahByNumber(next.surah)?.ayahCount || next.ayah);
         setToAyah(endAyah.toString());
       }
     } else if (memorization === 'needs help' && surahNumber && toAyah) {
@@ -306,18 +298,12 @@ export default function LessonForm({ route, navigation }) {
       setFromAyah((fromAyah || 1).toString());
       setToAyah(toAyah.toString());
       setMemorizationStatus('needs help');
-    } else if (memorization === 'not passed' && surahNumber && toAyah) {
-      // Repeat same range if not passed
-      setSelectedSurah(surahNumber);
-      setFromAyah((fromAyah || 1).toString());
-      setToAyah(toAyah.toString());
-      setMemorizationStatus('not passed'); // Pre-select not passed status
     } else if (memorization === 'homework' && surahNumber && toAyah) {
-      // ✨ NEW: For pending homework, keep same range so teacher can easily assign same content
+      // For pending homework, keep same range so teacher can easily assign same content
       setSelectedSurah(surahNumber);
       setFromAyah((fromAyah || 1).toString());
       setToAyah(toAyah.toString());
-      setMemorizationStatus('homework'); // Pre-select homework status
+      setMemorizationStatus('homework');
     }
   };
 
@@ -382,10 +368,6 @@ export default function LessonForm({ route, navigation }) {
     }
 
     if (homeworkEnabled) {
-      if (!homeworkType) {
-        newErrors.homeworkType = 'Please select homework type';
-      }
-
       if (!homeworkDueDate) {
         newErrors.homeworkDueDate = 'Please enter due date';
       }
@@ -417,8 +399,7 @@ export default function LessonForm({ route, navigation }) {
       if (homeworkEnabled && memorizationStatus !== 'passed') {
         lessonData.homework = {
           assigned: true,
-          type: homeworkType,
-          details: homeworkDetails,
+          type: 'Memorization',
           dueDate: homeworkDueDate,
         };
       }
@@ -572,8 +553,7 @@ export default function LessonForm({ route, navigation }) {
               note: teacherNotes ? `HW: ${teacherNotes}` : '',
               homework: {
                 assigned: true,
-                type: homeworkType || 'Memorization',
-                details: homeworkDetails || `Memorize Ayahs ${hwFromAyah}-${hwToAyah}`,
+                type: 'Memorization',
                 dueDate: homeworkDueDate,
               },
             };
@@ -653,36 +633,30 @@ export default function LessonForm({ route, navigation }) {
               <View style={{ flex: 1 }}>
                 <Text style={[styles.reminderTitle, { color: theme.primary }]}>Pending Homework</Text>
                 <Text style={[styles.reminderSubtitle, { color: theme.muted }]}>
-                  {student?.firstName || 'Student'} has unmarked homework
+                  {student?.firstName || 'Student'} has {pendingHomeworks.length} unresolved homework{pendingHomeworks.length > 1 ? 's' : ''}
                 </Text>
               </View>
             </View>
 
-            {/* Lesson Card */}
-            {pendingHomework && (
+            {/* Show the most recent pending homework */}
+            {pendingHomeworks.length > 0 && (
               <View style={[styles.reminderCard, { backgroundColor: theme.background, borderColor: theme.border }]}>
                 <View style={[styles.reminderBadge, { backgroundColor: theme.info + '15' }]}>
                   <BookMarked size={14} color={theme.info} strokeWidth={2} />
                   <Text style={[styles.reminderBadgeText, { color: theme.info }]}>
-                    {pendingHomework.type || 'Quran'}
+                    {pendingHomeworks[0].type || 'Quran'}
                   </Text>
                 </View>
 
                 <Text style={[styles.reminderContent, { color: theme.primary }]}>
-                  {formatLessonForDisplay(pendingHomework)}
+                  {formatLessonForDisplay(pendingHomeworks[0])}
                 </Text>
 
-                {pendingHomework.homework?.details && (
-                  <Text style={[styles.reminderDetails, { color: theme.muted }]}>
-                    {pendingHomework.homework.details}
-                  </Text>
-                )}
-
-                {pendingHomework.homework?.dueDate && (
+                {pendingHomeworks[0].homework?.dueDate && (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
                     <Calendar size={13} color={theme.muted} />
                     <Text style={[styles.reminderDue, { color: theme.muted }]}>
-                      Due: {pendingHomework.homework.dueDate}
+                      Due: {pendingHomeworks[0].homework.dueDate}
                     </Text>
                   </View>
                 )}
@@ -727,7 +701,6 @@ export default function LessonForm({ route, navigation }) {
               </TouchableOpacity>
             </View>
 
-            {/* Skip Button */}
             <TouchableOpacity
               style={styles.reminderSkip}
               onPress={() => setShowHomeworkReminder(false)}
@@ -979,111 +952,48 @@ export default function LessonForm({ route, navigation }) {
                   </>
                 )}
 
-                <CustomPicker
-                  label="Memorization Status"
-                  value={memorizationStatus}
-                  options={QURAN_STATUSES}
-                  onValueChange={setMemorizationStatus}
-                  placeholder="Select status"
-                  error={errors.memorizationStatus}
-                />
+                {/* Memorization Status — inline card selector */}
+                <View style={{ marginTop: 4 }}>
+                  <Text style={[styles.statusLabel, { color: theme.primary }]}>Memorization Status</Text>
+                  <View style={styles.statusCardRow}>
+                    {[
+                      { value: 'passed', label: 'Passed', icon: CheckCircle, color: theme.success || '#22c55e' },
+                      { value: 'needs help', label: 'Needs Help', icon: AlertCircle, color: theme.warning || '#f59e0b' },
+                      { value: 'homework', label: 'Homework', icon: BookOpen, color: theme.info || '#3b82f6' },
+                    ].map(({ value, label, icon: Icon, color }) => {
+                      const selected = memorizationStatus === value;
+                      return (
+                        <TouchableOpacity
+                          key={value}
+                          style={[
+                            styles.statusCard,
+                            {
+                              backgroundColor: selected ? color + '20' : theme.card,
+                              borderColor: selected ? color : theme.border,
+                              borderWidth: selected ? 2 : 1,
+                            }
+                          ]}
+                          onPress={() => setMemorizationStatus(value)}
+                          activeOpacity={0.75}
+                        >
+                          <Icon size={22} color={selected ? color : theme.muted} strokeWidth={2.5} />
+                          <Text style={[styles.statusCardLabel, { color: selected ? color : theme.muted, fontWeight: selected ? '700' : '500' }]}>
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {errors.memorizationStatus && (
+                    <Text style={[{ color: theme.error, fontSize: 12, marginTop: 4 }]}>{errors.memorizationStatus}</Text>
+                  )}
+                </View>
               </View>
             )}
           </View>
         </View>
 
 
-        {/* Complete Lesson Button */}
-        {!showHomeworkForm && (
-          <TouchableOpacity
-            style={[
-              styles.completeButton,
-              { backgroundColor: theme.secondaryGreen },
-              submitting && styles.buttonDisabled
-            ]}
-            onPress={() => {
-              Alert.alert(
-                'Complete Lesson',
-                'Are you sure you want to submit this lesson?',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: 'Submit', onPress: handleSubmit },
-                ]
-              );
-            }}
-            disabled={submitting}
-            activeOpacity={0.8}
-          >
-            {submitting ? (
-              <ActivityIndicator size="small" color={theme.white} />
-            ) : (
-              <>
-                <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
-                <Text style={[styles.completeButtonText, { color: theme.white }]}>Complete Lesson</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        )}
-
-        {/* Assign Homework Button (visible when not already expanded and status allows it) */}
-        {!showHomeworkForm && memorizationStatus !== 'homework' && (
-          <Animated.View style={{ opacity: pulseAnim }}>
-            <TouchableOpacity
-              style={[
-                styles.assignHomeworkButton,
-                {
-                  backgroundColor: (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
-                    ? theme.warning + '15'
-                    : theme.info + '15',
-                  borderColor: (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
-                    ? theme.warning + '40'
-                    : theme.info + '40',
-                }
-              ]}
-              onPress={() => {
-                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                setShowHomeworkForm(true);
-                setHomeworkEnabled(true);
-                if (!homeworkType) setHomeworkType('Memorization');
-
-                // Auto-fill homework ayahs for 'passed' status
-                if (memorizationStatus === 'passed' && selectedSurah && toAyah) {
-                  const surah = getSurahByNumber(selectedSurah);
-                  const nextStart = parseInt(toAyah) + 1;
-                  const maxAyah = surah?.ayahCount || nextStart;
-                  if (nextStart <= maxAyah) {
-                    setHwFromAyah(nextStart.toString());
-                    setHwToAyah(Math.min(nextStart + 2, maxAyah).toString());
-                  }
-                }
-
-                // Auto-fill due date if not set
-                if (!homeworkDueDate) {
-                  const tomorrow = new Date();
-                  tomorrow.setDate(tomorrow.getDate() + 1);
-                  tomorrow.setHours(0, 0, 0, 0);
-                  if (tomorrow.getDay() === 0) tomorrow.setDate(tomorrow.getDate() + 6);
-                  setSelectedDate(tomorrow);
-                  setHomeworkDueDate(tomorrow.toISOString().split('T')[0]);
-                }
-              }}
-              activeOpacity={0.7}
-            >
-              <Calendar size={20} color={
-                (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
-                  ? theme.warning : theme.info
-              } strokeWidth={2} />
-              <Text style={[styles.assignHomeworkButtonText, {
-                color: (memorizationStatus === 'not passed' || memorizationStatus === 'needs help')
-                  ? theme.warning : theme.info
-              }]}>
-                {memorizationStatus === 'passed'
-                  ? 'Assign Next Lesson as Homework'
-                  : 'Assign This Lesson as Homework'}
-              </Text>
-            </TouchableOpacity>
-          </Animated.View>
-        )}
 
         {/* Expanded Homework Form */}
         {showHomeworkForm && (
@@ -1146,8 +1056,8 @@ export default function LessonForm({ route, navigation }) {
                 </View>
               )}
 
-              {/* Status hint for not-passed / needs-help */}
-              {(memorizationStatus === 'not passed' || memorizationStatus === 'needs help') && (
+              {/* Status hint for needs-help */}
+              {memorizationStatus === 'needs help' && (
                 <View style={[styles.homeworkActiveIndicator, { backgroundColor: theme.warning + '10', borderLeftColor: theme.warning, marginBottom: 12 }]}>
                   <AlertCircle size={14} color={theme.warning} />
                   <Text style={[styles.homeworkActiveText, { color: theme.warning }]}>
@@ -1155,25 +1065,6 @@ export default function LessonForm({ route, navigation }) {
                   </Text>
                 </View>
               )}
-
-              <CustomPicker
-                label="Homework Type"
-                value={homeworkType}
-                options={HOMEWORK_TYPES}
-                onValueChange={setHomeworkType}
-                placeholder="Select type"
-                error={errors.homeworkType}
-              />
-
-              <CustomInput
-                label="Assignment Details"
-                value={homeworkDetails}
-                onChangeText={setHomeworkDetails}
-                placeholder="Describe what the student should practice..."
-                multiline
-                error={errors.homeworkDetails}
-                inputAccessoryViewID="done_accessory"
-              />
 
               {/* Date Picker Field */}
               <View style={styles.datePickerContainer}>
@@ -1187,7 +1078,9 @@ export default function LessonForm({ route, navigation }) {
                 >
                   <Calendar size={20} color={theme.primary} />
                   <Text style={[styles.datePickerText, { color: homeworkDueDate ? theme.primary : theme.muted }]}>
-                    {homeworkDueDate || 'Select due date'}
+                    {homeworkDueDate
+                      ? formatFriendlyDate(new Date(homeworkDueDate + 'T00:00:00'))
+                      : 'Select due date'}
                   </Text>
                 </TouchableOpacity>
                 {errors.homeworkDueDate && (
@@ -1248,41 +1141,102 @@ export default function LessonForm({ route, navigation }) {
             </View>
           </View>
         )}
-
-        {/* Complete Lesson Button (bottom, when homework form is open) */}
-        {showHomeworkForm && (
-          <TouchableOpacity
-            style={[
-              styles.completeButton,
-              { backgroundColor: theme.secondaryGreen },
-              submitting && styles.buttonDisabled
-            ]}
-            onPress={() => {
-              Alert.alert(
-                'Submit Lesson',
-                showHomeworkForm
-                  ? 'Submit this lesson with the homework assignment?'
-                  : 'Are you sure you want to submit this lesson?',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: 'Submit', onPress: handleSubmit },
-                ]
-              );
-            }}
-            disabled={submitting}
-            activeOpacity={0.8}
-          >
-            {submitting ? (
-              <ActivityIndicator size="small" color={theme.white} />
-            ) : (
-              <>
-                <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
-                <Text style={[styles.completeButtonText, { color: theme.white }]}>Complete & Assign Homework</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        )}
       </ScrollView>
+
+      {/* ── Sticky Bottom Action Bar ── */}
+      <View style={[styles.stickyFooter, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
+        {/* Homework toggle pill — only when not already open and status isn't 'homework' */}
+        {!showHomeworkForm && memorizationStatus !== 'homework' && (
+          <Animated.View style={{ opacity: pulseAnim }}>
+            <TouchableOpacity
+              style={[
+                styles.homeworkPill,
+                {
+                  backgroundColor: memorizationStatus === 'needs help'
+                    ? theme.warning + '12'
+                    : theme.info + '12',
+                  borderColor: memorizationStatus === 'needs help'
+                    ? theme.warning + '35'
+                    : theme.info + '35',
+                }
+              ]}
+              onPress={() => {
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setShowHomeworkForm(true);
+                setHomeworkEnabled(true);
+                setHomeworkType('Memorization');
+
+                // Auto-fill homework ayahs for 'passed' status using current form's pace
+                if (memorizationStatus === 'passed' && selectedSurah && toAyah) {
+                  const surah = getSurahByNumber(selectedSurah);
+                  const nextStart = parseInt(toAyah) + 1;
+                  const maxAyah = surah?.ayahCount || nextStart;
+                  const currentCount = (fromAyah && toAyah) ? (parseInt(toAyah) - parseInt(fromAyah)) : 2;
+                  if (nextStart <= maxAyah) {
+                    setHwFromAyah(nextStart.toString());
+                    setHwToAyah(Math.min(nextStart + currentCount, maxAyah).toString());
+                  }
+                }
+
+                // Auto-fill due date if not set
+                if (!homeworkDueDate) {
+                  const due = getSmartDueDate();
+                  setSelectedDate(due);
+                  setHomeworkDueDate(due.toISOString().split('T')[0]);
+                }
+              }}
+              activeOpacity={0.7}
+            >
+              <Calendar size={16} color={
+                memorizationStatus === 'needs help'
+                  ? theme.warning : theme.info
+              } strokeWidth={2} />
+              <Text style={[styles.homeworkPillText, {
+                color: memorizationStatus === 'needs help'
+                  ? theme.warning : theme.info
+              }]}>
+                {memorizationStatus === 'passed'
+                  ? '+ Assign Next as Homework'
+                  : '+ Assign as Homework'}
+              </Text>
+            </TouchableOpacity>
+          </Animated.View>
+        )}
+
+        {/* Primary submit button */}
+        <TouchableOpacity
+          style={[
+            styles.primarySubmitButton,
+            { backgroundColor: theme.secondaryGreen },
+            submitting && styles.buttonDisabled
+          ]}
+          onPress={() => {
+            Alert.alert(
+              showHomeworkForm ? 'Submit Lesson' : 'Complete Lesson',
+              showHomeworkForm
+                ? 'Submit this lesson with the homework assignment?'
+                : 'Are you sure you want to submit this lesson?',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Submit', onPress: handleSubmit },
+              ]
+            );
+          }}
+          disabled={submitting}
+          activeOpacity={0.8}
+        >
+          {submitting ? (
+            <ActivityIndicator size="small" color={theme.white} />
+          ) : (
+            <>
+              <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
+              <Text style={[styles.primarySubmitText, { color: theme.white }]}>
+                {showHomeworkForm ? 'Complete & Assign Homework' : 'Complete Lesson'}
+              </Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </View>
 
       <KeyboardDoneButton />
     </SafeAreaView>
@@ -1320,7 +1274,7 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingHorizontal: 20,
     paddingTop: 60,
-    paddingBottom: 40,
+    paddingBottom: 160,
   },
   // Section Label
   sectionLabel: {
@@ -1780,5 +1734,75 @@ const styles = StyleSheet.create({
   reminderSkipText: {
     fontSize: 14,
     fontWeight: '500',
+  },
+  // Memorization status card selector
+  statusLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 10,
+  },
+  statusCardRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  statusCard: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 6,
+    borderRadius: 14,
+    gap: 6,
+  },
+  statusCardLabel: {
+    fontSize: 12,
+    textAlign: 'center',
+    letterSpacing: 0.2,
+  },
+  // Sticky bottom action bar
+  stickyFooter: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 8 : 16,
+    borderTopWidth: 1,
+    gap: 8,
+  },
+  homeworkPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 12,
+    gap: 6,
+    borderWidth: 1.5,
+  },
+  homeworkPillText: {
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  primarySubmitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    borderRadius: 14,
+    gap: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 6,
+      },
+    }),
+  },
+  primarySubmitText: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
 });

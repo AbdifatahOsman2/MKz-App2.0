@@ -659,6 +659,80 @@ export const updateSpecificLesson = async (studentId, targetLesson, updates) => 
   }
 };
 
+/**
+ * Mark ALL pending homework lessons in a SINGLE read + write.
+ * Avoids the stale-cache overwrite bug that occurs when calling
+ * updateSpecificLesson in a loop (each call reads stale Firestore data).
+ *
+ * @param {string} studentId
+ * @param {Array}  pendingLessons  - array of lesson objects with pending homework
+ * @param {string} status          - 'completed' | 'needs_help'
+ */
+export const markAllPendingHomeworks = async (studentId, pendingLessons, status) => {
+  try {
+    // ONE read — get the current (latest) lessons array
+    const studentRef = doc(db, 'students', studentId);
+    const studentSnap = await getDoc(studentRef);
+    if (!studentSnap.exists()) throw new Error('Student not found');
+
+    const currentLessons = studentSnap.data().lessons || [];
+
+    // Build a Set of unique keys for fast look-up
+    // Key = "<date_ms>|<type>"  (date alone is enough since lessons are timestamped)
+    const pendingKeys = new Set(
+      pendingLessons.map(pl => {
+        const ms = pl.date instanceof Date
+          ? pl.date.getTime()
+          : new Date(pl.date.seconds * 1000).getTime();
+        return `${ms}|${pl.type}`;
+      })
+    );
+
+    const homeworkUpdate = {
+      status,
+      ...(status === 'completed' && { completedAt: Timestamp.now() }),
+    };
+
+    // ONE pass — update every matched lesson
+    const updatedLessons = currentLessons.map(lesson => {
+      const ms = lesson.date instanceof Date
+        ? lesson.date.getTime()
+        : new Date(lesson.date.seconds * 1000).getTime();
+      const key = `${ms}|${lesson.type}`;
+
+      if (!pendingKeys.has(key)) return lesson;
+
+      const updated = {
+        ...lesson,
+        homework: { ...lesson.homework, ...homeworkUpdate },
+      };
+
+      // Also flip the memorization status on the lesson itself
+      if (status === 'completed' && lesson.type === 'Quran' && lesson.content) {
+        updated.content = { ...lesson.content, memorization: 'passed' };
+        updated.status = 'passed';
+      }
+      if (status === 'needs_help' && lesson.type === 'Quran' && lesson.content) {
+        updated.content = { ...lesson.content, memorization: 'needs help' };
+        updated.status = 'needs help';
+      }
+
+      return updated;
+    });
+
+    // ONE write — commit all changes atomically
+    await updateDoc(studentRef, {
+      lessons: updatedLessons,
+      lastUpdated: new Date().toISOString(),
+    });
+
+    await updateStudentTimestamp(studentId);
+    return true;
+  } catch (error) {
+    throw error;
+  }
+};
+
 // Admin functions for system management
 export const getAllTeachers = async () => {
   try {

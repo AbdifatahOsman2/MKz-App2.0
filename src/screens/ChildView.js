@@ -7,26 +7,37 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import {
-  ChevronLeft,
-  ChevronRight,
-  BookOpen,
-  Award,
-  Calendar,
-  User,
-  TrendingUp,
-  Clock,
-  CheckCircle,
-  AlertCircle,
-  Users,
-} from 'lucide-react-native';
+import { AlertCircle } from 'lucide-react-native';
 import { getStudentById, db } from '../services/firebase.js';
 import { doc, getDoc } from 'firebase/firestore';
+import AlrahmaHeader from '../components/AlrahmaHeader';
+import { fonts } from '../theme';
+import { currentScore } from '../utils/behavior';
+import { withBehaviorScores } from '../services/behaviorScores';
+import { lessonTitle, lessonStatus, formatDay, STATUS_LABELS } from '../utils/lessonText';
+import { QURAN_SURAHS } from '../utils/quranData';
+
+const findSurah = (lessonOrStudent) => {
+  const num = Number(lessonOrStudent?.surahNumber || lessonOrStudent?.content?.surahNumber || lessonOrStudent?.currentSurahNumber || lessonOrStudent?.content?.surah);
+  if (num && Array.isArray(QURAN_SURAHS)) {
+    const byNum = QURAN_SURAHS.find((s) => Number(s.number) === num);
+    if (byNum) return byNum;
+  }
+  const name = lessonOrStudent?.surahName || lessonOrStudent?.currentSurah;
+  if (name && Array.isArray(QURAN_SURAHS)) {
+    const byName = QURAN_SURAHS.find(
+      (s) => (s.name || '').toLowerCase() === String(name).toLowerCase()
+    );
+    if (byName) return byName;
+  }
+  return null;
+};
+
+const isLessonPassed = (l) => lessonStatus(l) === 'passed';
 
 export default function ChildView() {
   const { theme } = useTheme();
@@ -47,25 +58,19 @@ export default function ChildView() {
   const loadStudent = async () => {
     try {
       setLoading(true);
-      const data = await getStudentById(studentId);
+      const [data] = await withBehaviorScores([await getStudentById(studentId)]);
       setStudent(data);
 
-      // Fetch Class and Teacher Info
-      if (data.classId) {
+      if (data?.classId) {
         try {
-          const classRef = doc(db, 'classes', data.classId);
-          const classSnap = await getDoc(classRef);
-
+          const classSnap = await getDoc(doc(db, 'classes', data.classId));
           if (classSnap.exists()) {
             const classData = classSnap.data();
             setClassName(classData.name);
-
-            // Fetch Teacher
             if (classData.teacherId) {
-              const teacherRef = doc(db, 'users', classData.teacherId);
-              const teacherSnap = await getDoc(teacherRef);
+              const teacherSnap = await getDoc(doc(db, 'users', classData.teacherId));
               if (teacherSnap.exists()) {
-                setTeacherName(teacherSnap.data().name || 'Unknown Teacher');
+                setTeacherName(teacherSnap.data().name || null);
               }
             }
           }
@@ -80,36 +85,18 @@ export default function ChildView() {
     }
   };
 
-  // Get behavior score color
-  const getScoreColor = (score) => {
-    if (score >= 85) return theme.success;
-    if (score >= 70) return theme.warning;
-    return theme.error;
-  };
-
-  // Get behavior status text
   const getBehaviorStatus = (score) => {
-    if (score >= 85) return t('childView.excellent');
-    if (score >= 70) return t('childView.good');
-    if (score >= 50) return t('childView.fair');
-    return t('childView.needsImprovement');
-  };
-
-  // Count lessons
-  const getLessonStats = () => {
-    const lessons = student?.lessons || [];
-    const total = lessons.length;
-    const passed = lessons.filter(l =>
-      l.status === 'passed' || l.content?.memorization === 'passed'
-    ).length;
-    return { total, passed };
+    if (score >= 90) return t('childView.excellent', 'Excellent');
+    if (score >= 70) return t('childView.good', 'Good');
+    if (score >= 50) return t('childView.fair', 'Fair');
+    return t('childView.needsImprovement', 'Needs improvement');
   };
 
   if (loading) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={theme.navy} />
         </View>
       </SafeAreaView>
     );
@@ -118,342 +105,343 @@ export default function ChildView() {
   if (!student) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-        <View style={styles.loadingContainer}>
-          <AlertCircle size={48} color={theme.error} />
-          <Text style={[styles.errorText, { color: theme.primary }]}>
-            {t('childView.childNotFound')}
+        <View style={styles.center}>
+          <AlertCircle size={48} color={theme.red} />
+          <Text style={[styles.errorText, { color: theme.ink }]}>
+            {t('childView.childNotFound', 'Child not found')}
           </Text>
         </View>
       </SafeAreaView>
     );
   }
 
-  const behaviorScore = student.behaviorScore || 100;
+  const behaviorScore = currentScore(student);
   const studyType = student.studyType || 'Quran';
   const firstName = student.firstName || student.name?.split(' ')[0] || 'Student';
-  const lastName = student.lastName || '';
-  const age = student.age || '';
-  const lessonStats = getLessonStats();
+  const fullName = `${firstName} ${student.lastName || ''}`.trim();
+  const lessons = student.lessons || [];
+  const passedCount = lessons.filter(isLessonPassed).length;
+
+  const latestLesson = lessons[0] || null;
+  const surah = findSurah(latestLesson || student);
+  const currentAyah = Number(latestLesson?.content?.toAyah || latestLesson?.toAyah || student.currentAyah || 0);
+  const totalAyahs = Number(surah?.ayahCount || surah?.totalAyahs || surah?.ayahs || 0);
+  const quranPct = totalAyahs > 0 ? Math.min(100, Math.round((currentAyah / totalAyahs) * 100)) : 0;
+
+  const attendanceEntries = student.attendance ? Object.values(student.attendance) : [];
+  const presentCount = attendanceEntries.filter((a) => a.status === 'present').length;
+  const attendancePct =
+    attendanceEntries.length > 0
+      ? Math.round((presentCount / attendanceEntries.length) * 100)
+      : null;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Floating Back Button */}
-      <TouchableOpacity
-        style={styles.floatingBackButton}
-        onPress={() => navigation.goBack()}
-        activeOpacity={0.7}
-      >
-        <ChevronLeft size={28} color={theme.primary} strokeWidth={2} />
-      </TouchableOpacity>
-
       <ScrollView
-        style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Profile Card */}
-        <View style={[styles.profileCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-          <View style={[styles.avatar, { backgroundColor: theme.primary + '15' }]}>
-            <Text style={[styles.avatarText, { color: theme.primary }]}>
-              {firstName.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-          <Text style={[styles.studentName, { color: theme.primary }]}>
-            {firstName} {lastName}
-          </Text>
-          {age && (
-            <Text style={[styles.studentAge, { color: theme.muted }]}>
-              {age} {t('common.yearsOld')}
-            </Text>
-          )}
+        <AlrahmaHeader
+          title="Student profile"
+          subtitle={fullName}
+          titleSize={24}
+          logoSize={54}
+          showBack
+          onBack={() => navigation.goBack()}
+        />
 
-          {/* New Info Row: Class & Teacher */}
-          {(className || teacherName) && (
-            <View style={{
-              flexDirection: 'column',
-              gap: 8,
-              marginVertical: 12,
-              width: '100%',
-              alignItems: 'center'
-            }}>
-              {className && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '90%' }}>
-                  <Users size={16} color={theme.muted} />
-                  <Text
-                    style={[theme.typography.body, { color: theme.primary, fontWeight: '500' }]}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                  >
-                    {className}
-                  </Text>
-                </View>
-              )}
-              {teacherName && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '90%' }}>
-                  <User size={16} color={theme.muted} />
-                  <Text
-                    style={[theme.typography.body, { color: theme.primary, fontWeight: '500' }]}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                  >
-                    {teacherName}
-                  </Text>
-                </View>
-              )}
+        {/* Identity card */}
+        <View style={[styles.card, { backgroundColor: theme.card }]}>
+          <View style={styles.identityRow}>
+            <View style={[styles.avatar, { backgroundColor: theme.navySoft }]}>
+              <Text style={[styles.avatarText, { color: theme.navy }]}>
+                {firstName.charAt(0).toUpperCase()}
+              </Text>
             </View>
-          )}
-
-          <View style={[styles.typeBadge, { backgroundColor: studyType === 'Arabic' ? theme.info + '15' : theme.secondaryGreen + '15' }]}>
-            <BookOpen size={14} color={studyType === 'Arabic' ? theme.info : theme.secondaryGreen} />
-            <Text style={[styles.typeBadgeText, { color: studyType === 'Arabic' ? theme.info : theme.secondaryGreen }]}>
-              {studyType} {t('common.program')}
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.studentName, { color: theme.ink }]}>{fullName}</Text>
+              <Text style={[styles.meta, { color: theme.muted }]}>
+                {student.age ? `${student.age} years · ` : ''}
+                {studyType} program
+              </Text>
+            </View>
           </View>
+          {className || teacherName ? (
+            <View style={styles.classMetaWrap}>
+              {className ? (
+                <Text style={[styles.meta, { color: theme.muted }]}>{className}</Text>
+              ) : null}
+              {teacherName ? (
+                <Text style={[styles.meta, { color: theme.muted }]}>
+                  Teacher: {teacherName}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
 
-        {/* Stats Row */}
+        {/* 3-stat row */}
         <View style={styles.statsRow}>
-          {/* Behavior Score */}
-          <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-            <View style={[styles.statIcon, { backgroundColor: getScoreColor(behaviorScore) + '15' }]}>
-              <Award size={24} color={getScoreColor(behaviorScore)} />
-            </View>
-            <Text style={[styles.statValue, { color: getScoreColor(behaviorScore) }]}>
-              {behaviorScore}
-            </Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>{t('childView.behavior')}</Text>
+          <View style={[styles.statCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.statValue, { color: theme.green }]}>{behaviorScore}</Text>
+            <Text style={[styles.statLabel, { color: theme.muted }]}>Behavior</Text>
           </View>
-
-          {/* Lessons Count */}
-          <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-            <View style={[styles.statIcon, { backgroundColor: theme.secondaryGreen + '15' }]}>
-              <BookOpen size={24} color={theme.secondaryGreen} />
-            </View>
-            <Text style={[styles.statValue, { color: theme.secondaryGreen }]}>
-              {lessonStats.total}
-            </Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>{t('childView.lessons')}</Text>
+          <View style={[styles.statCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.statValue, { color: theme.green }]}>{lessons.length}</Text>
+            <Text style={[styles.statLabel, { color: theme.muted }]}>Lessons</Text>
           </View>
-
-          {/* Passed */}
-          <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-            <View style={[styles.statIcon, { backgroundColor: theme.success + '15' }]}>
-              <CheckCircle size={24} color={theme.success} />
-            </View>
-            <Text style={[styles.statValue, { color: theme.success }]}>
-              {lessonStats.passed}
-            </Text>
-            <Text style={[styles.statLabel, { color: theme.muted }]}>{t('childView.passed')}</Text>
+          <View style={[styles.statCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.statValue, { color: theme.green }]}>{passedCount}</Text>
+            <Text style={[styles.statLabel, { color: theme.muted }]}>Passed</Text>
           </View>
         </View>
 
-        {/* Menu Items */}
-        <View style={styles.menuSection}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>
-            {t('common.details')}
-          </Text>
-
-          {/* View All Lessons */}
-          <TouchableOpacity
-            style={[styles.menuCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-            onPress={() => navigation.navigate('AllLessons', { studentId })}
-            activeOpacity={0.7}
-          >
-            <View style={[styles.menuIcon, { backgroundColor: theme.secondaryGreen + '15' }]}>
-              <BookOpen size={22} color={theme.secondaryGreen} />
-            </View>
-            <View style={styles.menuContent}>
-              <Text style={[styles.menuTitle, { color: theme.primary }]}>{t('childView.lessonHistory')}</Text>
-              <Text style={[styles.menuSubtitle, { color: theme.muted }]}>
-                {t('childView.viewAllLessons', { count: lessonStats.total })}
+        {/* Quran progress card */}
+        {studyType === 'Quran' && (surah || latestLesson?.surahName) ? (
+          <>
+            <Text style={[styles.sectionTitle, { color: theme.ink }]}>Quran progress</Text>
+            <View style={[styles.card, { backgroundColor: theme.card }]}>
+              <Text style={[styles.meta, { color: theme.muted }]}>
+                Current surah{surah?.number ? ` · ${surah.number}` : ''}
               </Text>
+              <View style={styles.surahRow}>
+                <Text style={[styles.surahName, { color: theme.ink }]}>
+                  {surah?.englishName || surah?.name || latestLesson?.surahName}
+                </Text>
+                {surah?.arabic ? (
+                  <Text style={[styles.surahArabic, { color: theme.ink }]}>
+                    {surah.arabic}
+                  </Text>
+                ) : null}
+              </View>
+              {totalAyahs > 0 ? (
+                <>
+                  <Text style={[styles.ayahText, { color: theme.ink }]}>
+                    Ayah {currentAyah} of {totalAyahs}
+                  </Text>
+                  <View style={[styles.track, { backgroundColor: theme.track }]}>
+                    <View
+                      style={[
+                        styles.trackFill,
+                        { width: `${quranPct}%`, backgroundColor: theme.green },
+                      ]}
+                    />
+                  </View>
+                </>
+              ) : null}
             </View>
-            <ChevronRight size={22} color={theme.muted} />
-          </TouchableOpacity>
+          </>
+        ) : null}
 
-          {/* Behavior Details */}
-          <TouchableOpacity
-            style={[styles.menuCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-            onPress={() => navigation.navigate('BehaviorView', { studentId })}
-            activeOpacity={0.7}
-          >
-            <View style={[styles.menuIcon, { backgroundColor: getScoreColor(behaviorScore) + '15' }]}>
-              <Award size={22} color={getScoreColor(behaviorScore)} />
-            </View>
-            <View style={styles.menuContent}>
-              <Text style={[styles.menuTitle, { color: theme.primary }]}>{t('childView.behaviorRecord')}</Text>
-              <Text style={[styles.menuSubtitle, { color: theme.muted }]}>
-                {getBehaviorStatus(behaviorScore)} {t('common.standing')}
-              </Text>
-            </View>
-            <ChevronRight size={22} color={theme.muted} />
-          </TouchableOpacity>
+        {/* Lesson history */}
+        <Text style={[styles.sectionTitle, { color: theme.ink }]}>Lesson history</Text>
+        {lessons.length === 0 ? (
+          <View style={[styles.card, { backgroundColor: theme.card }]}>
+            <Text style={[styles.meta, { color: theme.muted }]}>
+              No lessons recorded yet.
+            </Text>
+          </View>
+        ) : (
+          <>
+            {lessons.slice(0, 5).map((lesson, idx) => {
+              const passed = isLessonPassed(lesson);
+              return (
+                <View key={lesson.id || idx} style={[styles.listRow, { backgroundColor: theme.card }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>
+                      {lessonTitle(lesson)}
+                    </Text>
+                    <Text style={[styles.meta, { color: theme.muted }]}>
+                      {studyType}
+                      {formatDay(lesson.date) ? ` · ${formatDay(lesson.date)}` : ''}
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.statusTag,
+                      { color: passed ? theme.green : theme.amber },
+                    ]}
+                  >
+                    {STATUS_LABELS[lessonStatus(lesson)] || ''}
+                  </Text>
+                </View>
+              );
+            })}
+            {lessons.length > 0 ? (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => navigation.navigate('AllLessons', { studentId })}
+                style={[styles.pillButton, { backgroundColor: theme.card }]}
+              >
+                <Text style={[styles.pillButtonText, { color: theme.navy }]}>
+                  Show all {lessons.length} lessons
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </>
+        )}
 
-          {/* Attendance */}
-          <TouchableOpacity
-            style={[styles.menuCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-            onPress={() => navigation.navigate('AttendanceView', { studentId })}
-            activeOpacity={0.7}
-          >
-            <View style={[styles.menuIcon, { backgroundColor: theme.info + '15' }]}>
-              <Calendar size={22} color={theme.info} />
-            </View>
-            <View style={styles.menuContent}>
-              <Text style={[styles.menuTitle, { color: theme.primary }]}>{t('childView.attendance')}</Text>
-              <Text style={[styles.menuSubtitle, { color: theme.muted }]}>
-                {t('childView.viewAttendanceHistory')}
-              </Text>
-            </View>
-            <ChevronRight size={22} color={theme.muted} />
-          </TouchableOpacity>
-        </View>
+        {/* Behavior */}
+        <Text style={[styles.sectionTitle, { color: theme.ink }]}>Behavior</Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => navigation.navigate('BehaviorView', { studentId })}
+          style={[styles.listRow, { backgroundColor: theme.card }]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowTitle, { color: theme.ink }]}>
+              {getBehaviorStatus(behaviorScore)} standing
+            </Text>
+            <Text style={[styles.meta, { color: theme.muted }]}>Behavior record</Text>
+          </View>
+          <Text style={[styles.statusTag, { color: theme.green }]}>{behaviorScore}</Text>
+        </TouchableOpacity>
 
-        {/* Bottom spacing */}
-        <View style={{ height: 40 }} />
+        {/* Attendance */}
+        <Text style={[styles.sectionTitle, { color: theme.ink }]}>Attendance</Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => navigation.navigate('AttendanceView', { studentId })}
+          style={[styles.listRow, { backgroundColor: theme.card }]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowTitle, { color: theme.ink }]}>
+              {attendancePct !== null ? `${attendancePct}% attendance rate` : 'Attendance history'}
+            </Text>
+            <Text style={[styles.meta, { color: theme.muted }]}>
+              {attendanceEntries.length > 0
+                ? `${attendanceEntries.length} days recorded`
+                : 'No attendance records to show yet.'}
+            </Text>
+          </View>
+          <Text style={[styles.statusTag, { color: theme.navy }]}>View ›</Text>
+        </TouchableOpacity>
+
+        <View style={{ height: 32 }} />
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  errorText: {
-    fontSize: 18,
-    fontWeight: '600',
-    marginTop: 16,
-  },
-  floatingBackButton: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 50 : 20,
-    left: 20,
-    width: 44,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 1000,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  container: { flex: 1 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 12 },
+  errorText: { fontFamily: fonts.bold, fontSize: 17 },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 60,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    gap: 10,
   },
-  // Profile Card
-  profileCard: {
+  card: {
     borderRadius: 20,
-    padding: 28,
+    padding: 16,
+  },
+  identityRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 20,
+    gap: 12,
   },
   avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
   },
   avatarText: {
-    fontSize: 36,
-    fontWeight: '700',
+    fontFamily: fonts.bold,
+    fontSize: 22,
   },
   studentName: {
-    fontSize: 26,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-    marginBottom: 4,
+    fontFamily: fonts.bold,
+    fontSize: 20,
   },
-  studentAge: {
-    fontSize: 15,
-    fontWeight: '500',
-    marginBottom: 12,
+  meta: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
   },
-  typeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    gap: 6,
+  classMetaWrap: {
+    marginTop: 12,
+    gap: 2,
   },
-  typeBadgeText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  // Stats Row
   statsRow: {
     flexDirection: 'row',
-    gap: 12,
-    marginBottom: 28,
+    gap: 8,
   },
   statCard: {
     flex: 1,
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 16,
     alignItems: 'center',
   },
-  statIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
   statValue: {
-    fontSize: 24,
-    fontWeight: '700',
-    marginBottom: 4,
+    fontFamily: fonts.bold,
+    fontSize: 26,
   },
   statLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    marginTop: 2,
   },
-  // Menu Section
-  menuSection: {
-    gap: 12,
+  sectionTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 17,
+    marginTop: 8,
   },
-  sectionLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    marginBottom: 4,
-    marginLeft: 4,
+  surahRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
   },
-  menuCard: {
+  surahName: {
+    fontFamily: fonts.bold,
+    fontSize: 24,
+  },
+  surahArabic: {
+    fontFamily: fonts.bold,
+    fontSize: 22,
+  },
+  ayahText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    marginTop: 4,
+  },
+  track: {
+    height: 7,
+    borderRadius: 9,
+    overflow: 'hidden',
+    marginTop: 8,
+  },
+  trackFill: {
+    height: 7,
+    borderRadius: 9,
+  },
+  listRow: {
+    borderRadius: 20,
+    padding: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 18,
-    borderRadius: 16,
-    gap: 14,
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  menuIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+  rowTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 15,
+  },
+  statusTag: {
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  pillButton: {
+    height: 46,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  menuContent: {
-    flex: 1,
-  },
-  menuTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  menuSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
+  pillButtonText: {
+    fontFamily: fonts.bold,
+    fontSize: 14,
   },
 });

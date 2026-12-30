@@ -31,9 +31,14 @@ import {
   X,
   CheckCircle,
 } from 'lucide-react-native';
-import { getStudentById, updateStudentRecord } from '../services/firebase.js';
-import { collection, query, where, getDocs, addDoc } from 'firebase/firestore';
+import { getStudentById } from '../services/firebase.js';
+import { collection, query, where, getDocs } from 'firebase/firestore';
+import { addDoc } from '../services/firestoreWrites';
 import { db } from '../services/firebase.js';
+import { saveBehaviorScore } from '../services/behaviorScores';
+import { applyScores, currentScore } from '../utils/behavior';
+import BehaviorSheet from '../components/BehaviorSheet';
+import AlrahmaHeader from '../components/AlrahmaHeader';
 
 // Predefined behavior categories organized by severity level
 const BEHAVIOR_CATEGORIES = [
@@ -113,38 +118,21 @@ export default function BehaviorView() {
     }
   }, [allIncidents]);
 
-  const checkAndResetMonthlyScore = async (studentData) => {
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-
-    if (studentData.behaviorMonth !== currentMonth) {
-      await updateStudentRecord(studentData.id, {
-        behaviorScore: 100,
-        behaviorMonth: currentMonth,
-        behaviorStatus: 'excellent'
-      });
-      return { ...studentData, behaviorScore: 100, behaviorMonth: currentMonth, behaviorStatus: 'excellent' };
-    }
-
-    return studentData;
-  };
-
   const loadStudentAndIncidents = async () => {
     try {
-      setLoading(true);
-      let studentData = await getStudentById(studentId);
+      if (!student) setLoading(true);
 
-      // Check and reset monthly score if needed
-      studentData = await checkAndResetMonthlyScore(studentData);
-      setStudent(studentData);
-
-      // Fetch all incidents for this student
       const q = query(
         collection(db, 'behaviorIncidents'),
         where('studentId', '==', studentId)
       );
 
-      const snapshot = await getDocs(q);
+      // Fetch student and incidents in parallel instead of sequentially
+      const [rawStudent, snapshot] = await Promise.all([
+        getStudentById(studentId),
+        getDocs(q),
+      ]);
+
       const incidents = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -154,6 +142,7 @@ export default function BehaviorView() {
       incidents.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
       setAllIncidents(incidents);
+      setStudent(applyScores([rawStudent], incidents)[0]);
     } catch (error) {
       console.error('Error loading student and incidents:', error);
     } finally {
@@ -176,7 +165,7 @@ export default function BehaviorView() {
 
       // Convert YYYY-MM to readable format
       const [year, month] = monthKey.split('-');
-      const monthName = new Date(`${year}-${month}-01`).toLocaleDateString('en-US', {
+      const monthName = new Date(Number(year), Number(month) - 1, 1).toLocaleDateString('en-US', {
         month: 'long',
         year: 'numeric'
       });
@@ -275,17 +264,7 @@ export default function BehaviorView() {
 
       await addDoc(collection(db, 'behaviorIncidents'), incidentData);
 
-      const newScore = Math.max(0, (student.behaviorScore || 100) - points);
-
-      let newStatus = 'excellent';
-      if (newScore < 50) newStatus = 'suspended';
-      else if (newScore < 70) newStatus = 'needs_improvement';
-      else if (newScore < 90) newStatus = 'good';
-
-      await updateStudentRecord(studentId, {
-        behaviorScore: newScore,
-        behaviorStatus: newStatus,
-      });
+      await saveBehaviorScore(studentId);
 
       await loadStudentAndIncidents();
 
@@ -457,7 +436,7 @@ export default function BehaviorView() {
     );
   }
 
-  const currentScore = student.behaviorScore || 100;
+  const score = currentScore(student);
   const currentStatus = student.behaviorStatus || 'excellent';
   const statusColor = getBehaviorStatusColor(currentStatus);
   const totalIncidents = allIncidents.length;
@@ -469,19 +448,10 @@ export default function BehaviorView() {
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.background }]}
     >
-      {/* Minimal Floating Back Button */}
-      <TouchableOpacity
-        style={styles.floatingBackButton}
-        onPress={() => navigation.goBack()}
-        activeOpacity={0.7}
-      >
-        <ChevronLeft size={28} color={theme.primary} strokeWidth={2} />
-      </TouchableOpacity>
-
       {/* Floating Plus Button - only for teachers/admins */}
       {user?.type !== 'parent' && (
         <TouchableOpacity
-          style={[styles.floatingPlusButton, { backgroundColor: theme.secondaryGreen }]}
+          style={[styles.floatingPlusButton, { backgroundColor: theme.navy }]}
           onPress={handleOpenModal}
           activeOpacity={0.8}
         >
@@ -492,24 +462,25 @@ export default function BehaviorView() {
       {/* Behavior List */}
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 12, paddingBottom: 100 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Student Name Header */}
-        <View style={styles.titleContainer}>
-          <Text style={[styles.studentName, { color: theme.primary }]}>
-            {student.firstName || student.name} - Behavior
-          </Text>
-          <Text style={[styles.totalCount, { color: theme.muted }]}>
-            {totalIncidents} {totalIncidents === 1 ? 'incident' : 'incidents'} recorded
-          </Text>
+        <View style={{ marginBottom: 16 }}>
+          <AlrahmaHeader
+            title={`${student.firstName || student.name || 'Student'} · Behavior`}
+            subtitle={`${totalIncidents} ${totalIncidents === 1 ? 'incident' : 'incidents'} recorded`}
+            titleSize={24}
+            logoSize={52}
+            showBack
+            onBack={() => navigation.goBack()}
+          />
         </View>
 
         {/* Stats Summary */}
         <View style={styles.statsContainer}>
           <View style={styles.statItem}>
             <Award size={24} color={statusColor} />
-            <Text style={[styles.statNumber, { color: statusColor }]}>{currentScore}</Text>
+            <Text style={[styles.statNumber, { color: statusColor }]}>{score}</Text>
             <Text style={[styles.statLabel, { color: theme.muted }]}>Current Score</Text>
             <Text style={[styles.statusLabel, { color: statusColor }]}>
               {formatStatusLabel(currentStatus)}
@@ -582,228 +553,13 @@ export default function BehaviorView() {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* Bottom Sheet Modal */}
-      <Modal
+      {/* Behavior Sheet Pop-up (Board 11) */}
+      <BehaviorSheet
         visible={modalVisible}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={handleCloseModal}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <TouchableOpacity
-            style={styles.modalBackdrop}
-            activeOpacity={1}
-            onPress={handleCloseModal}
-          />
-          <View style={[styles.modalContent, { backgroundColor: theme.card }]}>
-            {/* Modal Header */}
-            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-              <Text style={[styles.modalTitle, { color: theme.primary }]}>
-                Record Behavior Incident
-              </Text>
-              <TouchableOpacity onPress={handleCloseModal} style={styles.closeButton}>
-                <X size={24} color={theme.muted} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
-              {/* Severity Level Selection */}
-              <Text style={[styles.fieldLabel, { color: theme.muted }]}>
-                SEVERITY LEVEL *
-              </Text>
-              <View style={styles.levelsGrid}>
-                {BEHAVIOR_CATEGORIES.map((category) => (
-                  <TouchableOpacity
-                    key={category.level}
-                    style={[
-                      styles.levelOption,
-                      {
-                        backgroundColor: selectedLevel === category.level
-                          ? category.color + '15'
-                          : theme.background,
-                        borderColor: selectedLevel === category.level
-                          ? category.color
-                          : theme.border,
-                      },
-                    ]}
-                    onPress={() => handleLevelSelect(category)}
-                  >
-                    <Text style={styles.levelIcon}>{category.icon}</Text>
-                    <Text
-                      style={[
-                        styles.levelLabel,
-                        {
-                          color: selectedLevel === category.level
-                            ? category.color
-                            : theme.primary,
-                        },
-                      ]}
-                    >
-                      {category.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Behavior Selection */}
-              {selectedLevel && (
-                <>
-                  <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
-                    BEHAVIOR *
-                  </Text>
-                  <View style={styles.behaviorsContainer}>
-                    {BEHAVIOR_CATEGORIES.find(c => c.level === selectedLevel)?.behaviors.map((behavior) => (
-                      <TouchableOpacity
-                        key={behavior.id}
-                        style={[
-                          styles.behaviorOption,
-                          {
-                            backgroundColor: selectedBehavior === behavior.id
-                              ? theme.secondaryGreen + '15'
-                              : theme.background,
-                            borderColor: selectedBehavior === behavior.id
-                              ? theme.secondaryGreen
-                              : theme.border,
-                          },
-                        ]}
-                        onPress={() => handleBehaviorSelect(behavior)}
-                      >
-                        <Text
-                          style={[
-                            styles.behaviorLabel,
-                            {
-                              color: selectedBehavior === behavior.id
-                                ? theme.secondaryGreen
-                                : theme.primary,
-                            },
-                          ]}
-                        >
-                          {behavior.label}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.behaviorPoints,
-                            {
-                              color: selectedBehavior === behavior.id
-                                ? theme.error
-                                : theme.muted,
-                            },
-                          ]}
-                        >
-                          -{behavior.maxPoints} max
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </>
-              )}
-
-              {/* Points to Deduct with +/- buttons */}
-              {selectedBehavior && (
-                <>
-                  <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
-                    POINTS TO DEDUCT *
-                  </Text>
-                  <View style={styles.pointsContainer}>
-                    <TouchableOpacity
-                      style={[styles.pointsButton, { backgroundColor: theme.background, borderColor: theme.border }]}
-                      onPress={decrementPoints}
-                    >
-                      <Text style={[styles.pointsButtonText, { color: theme.primary }]}>−</Text>
-                    </TouchableOpacity>
-                    <TextInput
-                      style={[
-                        styles.pointsInput,
-                        {
-                          backgroundColor: theme.background,
-                          borderColor: theme.border,
-                          color: theme.primary,
-                        },
-                      ]}
-                      value={pointsToDeduct}
-                      onChangeText={setPointsToDeduct}
-                      keyboardType="number-pad"
-                      placeholder="0"
-                      placeholderTextColor={theme.muted}
-                    />
-                    <TouchableOpacity
-                      style={[styles.pointsButton, { backgroundColor: theme.background, borderColor: theme.border }]}
-                      onPress={incrementPoints}
-                    >
-                      <Text style={[styles.pointsButtonText, { color: theme.primary }]}>+</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={[styles.maxPointsHint, { color: theme.muted }]}>
-                    Max: {maxPoints} points
-                  </Text>
-                </>
-              )}
-
-              {/* Description */}
-              {selectedBehavior && (
-                <>
-                  <Text style={[styles.fieldLabel, { color: theme.muted, marginTop: 20 }]}>
-                    DESCRIPTION *
-                  </Text>
-                  <TextInput
-                    style={[
-                      styles.descriptionInput,
-                      {
-                        backgroundColor: theme.background,
-                        borderColor: theme.border,
-                        color: theme.primary,
-                      },
-                    ]}
-                    value={incidentDescription}
-                    onChangeText={setIncidentDescription}
-                    multiline
-                    numberOfLines={4}
-                    placeholder="Describe what happened..."
-                    placeholderTextColor={theme.muted}
-                    textAlignVertical="top"
-                  />
-                </>
-              )}
-            </ScrollView>
-
-            {/* Modal Footer */}
-            <View style={[styles.modalFooter, { borderTopColor: theme.border }]}>
-              <TouchableOpacity
-                style={[styles.cancelButton, { borderColor: theme.border }]}
-                onPress={handleCloseModal}
-                disabled={submitting}
-              >
-                <Text style={[styles.cancelButtonText, { color: theme.muted }]}>
-                  {t('common.cancel')}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.submitButton,
-                  { backgroundColor: theme.secondaryGreen },
-                  submitting && styles.buttonDisabled,
-                ]}
-                onPress={handleSubmitIncident}
-                disabled={submitting}
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color={theme.white} />
-                ) : (
-                  <>
-                    <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
-                    <Text style={[styles.submitButtonText, { color: theme.white }]}>
-                      Submit
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => setModalVisible(false)}
+        student={student}
+        onSaved={() => loadStudentAndIncidents()}
+      />
     </SafeAreaView>
   );
 }

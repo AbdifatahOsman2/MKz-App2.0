@@ -40,3 +40,6 @@ firebase-debug.log
 *.tsbuildinfo
 
 .serviceAccountKey
+
+# Real student data: never commit or upload with builds
+student_data_export*.json

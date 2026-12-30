@@ -1,28 +1,20 @@
 import React, { useState, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  View,
-  Text,
-  TextInput,
-  StyleSheet,
-  TouchableOpacity,
-  ActivityIndicator,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-} from 'react-native';
-import { useTheme } from '../context/ThemeContext';
-import { UserContext } from '../context/UserContext';
+import { View, Text, TextInput, StyleSheet } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { collection, query, where, getDocs, doc, setDoc } from 'firebase/firestore';
 import { signInAnonymously, signOut } from 'firebase/auth';
-import { db, auth } from '../services/firebase.js';
 import { Phone, AlertCircle } from 'lucide-react-native';
+import { db, auth } from '../services/firebase.js';
+import { UserContext } from '../context/UserContext';
+import AuthGlassLayout, {
+  GlassGoldButton,
+  glassInputStyles,
+} from '../components/auth/AuthGlassLayout';
+import { fonts } from '../theme';
 
 export default function ParentLogin() {
-  const { theme } = useTheme();
   const { setUser } = useContext(UserContext);
   const navigation = useNavigation();
   const { t } = useTranslation();
@@ -51,7 +43,6 @@ export default function ParentLogin() {
   const handleLogin = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
-    // Extract digits and validate
     const digits = phoneNumber.replace(/\D/g, '');
     if (digits.length < 10) {
       setError(t('auth.enterFamilyCode'));
@@ -62,11 +53,9 @@ export default function ParentLogin() {
     setError('');
 
     try {
-      // 1. Sign in anonymously first to get permission to read
       const userCredential = await signInAnonymously(auth);
       const user = userCredential.user;
 
-      // 2. Query students by familyCode (full phone digits)
       const studentsRef = collection(db, 'students');
       const q = query(studentsRef, where('familyCode', '==', digits));
       const querySnapshot = await getDocs(q);
@@ -82,11 +71,9 @@ export default function ParentLogin() {
         return;
       }
 
-      // 3. Get student data to extract parent name
       const firstStudent = querySnapshot.docs[0].data();
       const parentName = firstStudent.parentName || 'Parent';
 
-      // 4. Create/Update parent user document in Firestore
       const parentUser = {
         uid: user.uid,
         name: parentName,
@@ -98,200 +85,102 @@ export default function ParentLogin() {
       };
 
       await setDoc(doc(db, 'users', user.uid), parentUser);
-
-      // 5. Update application state
       await setUser(parentUser);
-
-    } catch (error) {
-      console.error('Login error:', error);
+    } catch (err) {
+      console.error('Login error:', err);
       setError(t('auth.loginFailed'));
       try {
         await signOut(auth);
-      } catch (e) { }
+      } catch (e) {}
     } finally {
-      if (loading) setLoading(false);
+      setLoading(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: theme.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <AuthGlassLayout
+      title={t('auth.parentLogin')}
+      subtitle={t('auth.parentLoginSubtitle')}
+      footerPrefix={t('auth.areYouStaff')}
+      footerLinkText={t('auth.staffLoginLink')}
+      onFooterPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        navigation.navigate('StaffLogin');
+      }}
+      cardTopSpacing={160}
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Logo */}
-        <View style={styles.logoContainer}>
-          <Image
-            source={require('../../assets/icon.png')}
-            style={styles.logo}
-            resizeMode="contain"
+      {error ? (
+        <View style={glassInputStyles.bannerError}>
+          <AlertCircle size={18} color="#FECACA" />
+          <Text style={glassInputStyles.bannerText}>{error}</Text>
+        </View>
+      ) : null}
+
+      <View style={glassInputStyles.fieldGroup}>
+        <Text style={glassInputStyles.label}>{t('auth.familyCode')}</Text>
+        <View
+          style={[
+            styles.phoneWrapper,
+            error && glassInputStyles.inputContainerError,
+          ]}
+        >
+          <View style={styles.phonePrefix}>
+            <Phone size={18} color="#FFFFFF" strokeWidth={1.8} />
+            <Text style={styles.prefixText}>+1</Text>
+          </View>
+          <TextInput
+            style={styles.phoneInput}
+            placeholder={t('auth.enterCode')}
+            placeholderTextColor="#C9D0E0"
+            value={phoneNumber}
+            onChangeText={handlePhoneChange}
+            keyboardType="phone-pad"
+            editable={!loading}
+            onSubmitEditing={handleLogin}
+            returnKeyType="go"
           />
         </View>
+      </View>
 
-        {/* Title */}
-        <Text style={[theme.typography.h1, { color: theme.primary, textAlign: 'center', marginBottom: 8 }]}>
-          {t('auth.parentLogin')}
-        </Text>
-        <Text style={[theme.typography.body, { color: theme.muted, textAlign: 'center', marginBottom: 40 }]}>
-          {t('auth.parentLoginSubtitle')}
-        </Text>
-
-        {/* Login Card */}
-        <View style={[styles.card, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-          {/* Error Message */}
-          {error ? (
-            <View style={[styles.errorContainer, { backgroundColor: theme.error + '10', borderColor: theme.error }]}>
-              <AlertCircle size={18} color={theme.error} />
-              <Text style={[theme.typography.caption, { color: theme.error, marginLeft: 8, flex: 1 }]}>
-                {error}
-              </Text>
-            </View>
-          ) : null}
-
-          {/* Phone Number Input */}
-          <View style={styles.inputGroup}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8, fontWeight: '600' }]}>
-              {t('auth.familyCode')}
-            </Text>
-            <View style={[styles.phoneInputWrapper, { backgroundColor: theme.background, borderColor: error ? theme.error : theme.border }]}>
-              <View style={[styles.phonePrefix, { borderRightColor: theme.border }]}>
-                <Phone size={18} color={theme.muted} />
-                <Text style={[styles.phonePrefixText, { color: theme.muted }]}>+1</Text>
-              </View>
-              <TextInput
-                style={[styles.phoneInput, { color: theme.primary }]}
-                placeholder={t('auth.enterCode')}
-                placeholderTextColor={theme.muted}
-                value={phoneNumber}
-                onChangeText={handlePhoneChange}
-                keyboardType="phone-pad"
-                editable={!loading}
-                onSubmitEditing={handleLogin}
-              />
-            </View>
-          </View>
-
-          {/* Login Button */}
-          <TouchableOpacity
-            style={[
-              styles.loginButton,
-              {
-                backgroundColor: loading ? theme.muted : theme.secondaryGreen,
-                ...theme.shadows.sm,
-              },
-            ]}
-            onPress={handleLogin}
-            disabled={loading}
-            activeOpacity={0.8}
-          >
-            {loading ? (
-              <ActivityIndicator color={theme.primary} />
-            ) : (
-              <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '700' }]}>
-                {t('auth.accessDashboard')}
-              </Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Footer */}
-        <TouchableOpacity
-          style={styles.footerButton}
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            navigation.navigate('StaffLogin');
-          }}
-          activeOpacity={0.7}
-        >
-          <Text style={[theme.typography.caption, { color: theme.muted }]}>
-            {t('auth.areYouStaff')}{' '}
-            <Text style={{ color: theme.secondaryGreen, fontWeight: '600' }}>
-              {t('auth.staffLoginLink')}
-            </Text>
-          </Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <GlassGoldButton
+        label={t('auth.accessDashboard')}
+        onPress={handleLogin}
+        loading={loading}
+      />
+    </AuthGlassLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 40,
-  },
-  logoContainer: {
-    alignItems: 'center',
-    marginBottom: 32,
-    marginTop: 20,
-  },
-  logo: {
-    width: 120,
-    height: 120,
-    borderRadius: 30,
-  },
-  card: {
-    borderRadius: 16,
-    padding: 24,
-    marginBottom: 24,
-  },
-  errorContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 8,
+  phoneWrapper: {
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: 'rgba(6, 12, 32, 0.42)',
     borderWidth: 1,
-    marginBottom: 20,
-  },
-  inputGroup: {
-    marginBottom: 20,
-  },
-  // Phone input styles
-  phoneInputWrapper: {
+    borderColor: 'rgba(255, 255, 255, 0.35)',
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1.5,
-    overflow: 'hidden',
-    height: 52,
   },
   phonePrefix: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    gap: 8,
+    paddingHorizontal: 14,
     height: '100%',
     borderRightWidth: 1,
-    gap: 6,
+    borderRightColor: 'rgba(255, 255, 255, 0.28)',
   },
-  phonePrefixText: {
-    fontSize: 15,
-    fontWeight: '600',
+  prefixText: {
+    fontFamily: fonts.bold,
+    fontSize: 16,
+    color: '#FFFFFF',
   },
   phoneInput: {
     flex: 1,
-    fontSize: 16,
-    paddingHorizontal: 12,
-    fontFamily: 'IBMPlexSans_400Regular',
-    letterSpacing: 0.5,
-  },
-  loginButton: {
-    height: 50,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 8,
-  },
-  footerButton: {
-    alignItems: 'center',
-    paddingVertical: 12,
+    height: '100%',
+    paddingHorizontal: 14,
+    fontFamily: fonts.semiBold,
+    fontSize: 17,
+    color: '#FFFFFF',
   },
 });

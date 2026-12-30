@@ -1,419 +1,229 @@
 import React, { useState, useContext, useEffect } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BookOpen, GraduationCap, User } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
-import { CustomPicker } from '../components/form/CustomPicker';
-import { CustomInput } from '../components/form/CustomInput';
-import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
-import { ChevronLeft, CheckCircle, Users, BookOpen, Calendar, FileText } from 'lucide-react-native';
-import { createClassRecord, getAllTeachers } from '../services/firebase.js';
+import AlrahmaHeader from '../components/AlrahmaHeader';
+import {
+  FormCard,
+  FormField,
+  FormSelect,
+  FormSubmitButton,
+} from '../components/form/FormPrimitives';
+import { createClassRecord, updateClassRecord, getAllTeachers } from '../services/firebase.js';
 
 const SCHEDULE_OPTIONS = [
   { value: 'morning', label: 'Morning' },
   { value: 'afternoon', label: 'Afternoon' },
-  { value: 'weekend', label: 'Weekend' },
 ];
 
-export default function ClassForm({ navigation }) {
+// Creates a class, or edits the one passed in as route.params.classData
+export default function ClassForm({ navigation, route }) {
   const { theme } = useTheme();
   const { user } = useContext(UserContext);
+  const editing = route?.params?.classData || null;
+  const isAdmin = user?.type === 'admin';
 
-  // Form fields
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [schedule, setSchedule] = useState('morning');
-  const [expectedStudents, setExpectedStudents] = useState('20');
-  const [teacherId, setTeacherId] = useState('');
-
-  // Teachers list
+  const [name, setName] = useState(editing?.name || '');
+  const [description, setDescription] = useState(editing?.description || '');
+  const [schedule, setSchedule] = useState(editing ? String(editing.schedule || '').toLowerCase() : 'morning');
+  const [expectedStudents, setExpectedStudents] = useState(String(editing?.expectedStudents || editing?.capacity || 20));
+  const [teacherId, setTeacherId] = useState(editing?.teacherId || '');
   const [teachers, setTeachers] = useState([]);
-  const [loadingTeachers, setLoadingTeachers] = useState(true);
-
-  // State
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
-  // Load teachers on mount
   useEffect(() => {
-    const loadTeachers = async () => {
+    (async () => {
       try {
-        const teachersList = await getAllTeachers();
-        setTeachers(teachersList);
-      } catch (error) {
-        console.error('Error loading teachers:', error);
-      } finally {
-        setLoadingTeachers(false);
+        const list = await getAllTeachers();
+        setTeachers(list || []);
+      } catch (e) {
+        console.error('Error loading teachers:', e);
       }
-    };
-    loadTeachers();
+    })();
   }, []);
 
   const validateForm = () => {
     const newErrors = {};
-
-    if (!name.trim()) {
-      newErrors.name = 'Class name is required';
-    }
-    if (!schedule) {
-      newErrors.schedule = 'Please select a schedule';
-    }
-    if (expectedStudents && (isNaN(parseInt(expectedStudents)) || parseInt(expectedStudents) < 1)) {
+    if (!name.trim()) newErrors.name = 'Class name is required';
+    if (!schedule) newErrors.schedule = 'Please select a schedule';
+    if (!expectedStudents || isNaN(parseInt(expectedStudents, 10)) || parseInt(expectedStudents, 10) < 1) {
       newErrors.expectedStudents = 'Please enter a valid number';
     }
-
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = async () => {
     if (!validateForm()) {
-      Alert.alert('Validation Error', 'Please fill in all required fields');
+      Alert.alert('Check required fields', 'Please fill in all fields marked with *.');
       return;
     }
-
     try {
       setSubmitting(true);
-
-      const classData = {
+      if (editing) {
+        await updateClassRecord(editing.id, {
+          name: name.trim(),
+          description: description.trim(),
+          schedule,
+          expectedStudents: parseInt(expectedStudents, 10),
+          // Only an admin can hand a class to another teacher
+          ...(isAdmin ? { teacherId } : {}),
+        });
+        Alert.alert('Saved', 'Class updated.');
+        navigation.goBack();
+        return;
+      }
+      const result = await createClassRecord({
         name: name.trim(),
         description: description.trim(),
-        schedule: schedule,
-        expectedStudents: parseInt(expectedStudents) || 20,
+        schedule,
+        expectedStudents: parseInt(expectedStudents, 10) || 20,
         teacherId: teacherId || user?.uid || '',
-      };
-
-      const result = await createClassRecord(classData);
-
+      });
       Alert.alert(
-        'Class Created!',
-        `Join Code: ${result.joinCode}\n\nShare this code with students to join.`,
+        'Class created',
+        `Join code: ${result.joinCode}\n\nShare this code so teachers can join.`,
         [{ text: 'OK', onPress: () => navigation.goBack() }]
       );
     } catch (error) {
-      console.error('Error creating class:', error);
-      Alert.alert('Error', 'Failed to create class. Please try again.');
+      console.error('Error saving class:', error);
+      Alert.alert('Error', `Failed to ${editing ? 'save' : 'create'} class. Please try again.`);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const teacherOptions = [
+    { value: '', label: editing ? 'No teacher' : 'Skip for now' },
+    ...teachers.map((t) => ({ value: t.id, label: t.name || t.email || 'Teacher' })),
+  ];
+  // Keep whoever owns the class now, even if they are not in the teacher list
+  if (teacherId && !teacherOptions.some((o) => o.value === teacherId)) {
+    teacherOptions.push({ value: teacherId, label: teacherId === user?.uid ? 'You' : 'Current owner' });
+  }
+  const scheduleOptions = !schedule || SCHEDULE_OPTIONS.some((o) => o.value === schedule)
+    ? SCHEDULE_OPTIONS
+    : [...SCHEDULE_OPTIONS, { value: schedule, label: schedule.charAt(0).toUpperCase() + schedule.slice(1) }];
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Minimal Floating Back Button */}
-      <TouchableOpacity
-        style={styles.floatingBackButton}
-        onPress={() => navigation.goBack()}
-        activeOpacity={0.7}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ChevronLeft size={28} color={theme.primary} strokeWidth={2} />
-      </TouchableOpacity>
-
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.contentContainer}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-
-        {/* Header Card */}
-        <View
-          style={[
-            styles.headerCard,
-            {
-              backgroundColor: theme.card,
-              borderColor: theme.border,
-              ...theme.shadows.md,
-            }
-          ]}
+        <ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
-          <View style={[styles.avatarLarge, { backgroundColor: theme.info + '15', borderColor: theme.info + '30' }]}>
-            <Users size={32} color={theme.info} strokeWidth={2} />
-          </View>
-          <View style={styles.headerDetails}>
-            <Text style={[styles.headerLabel, { color: theme.muted }]}>
-              NEW CLASS
-            </Text>
-            <Text style={[styles.headerTitle, { color: theme.primary }]}>
-              Create Class
-            </Text>
-            <Text style={[styles.headerSubtitle, { color: theme.muted }]}>
-              Set up your new class
-            </Text>
-          </View>
-        </View>
+          <AlrahmaHeader
+            title={editing ? 'Edit class' : 'Create class'}
+            subtitle="Fields marked * are required"
+            titleSize={28}
+            logoSize={54}
+            showBack
+            onBack={() => navigation.goBack()}
+          />
 
-        {/* Class Information Section */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>
-            CLASS INFORMATION
-          </Text>
-          <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-            <View style={styles.sectionHeader}>
-              <View style={[styles.sectionIconContainer, { backgroundColor: theme.primary + '15' }]}>
-                <BookOpen size={18} color={theme.primary} strokeWidth={2} />
-              </View>
-              <Text style={[styles.sectionTitle, { color: theme.primary }]}>
-                Basic Details
-              </Text>
-            </View>
+          {/* Section 1: Class details (Green badge — Board 25) */}
+          <FormCard
+            title="Class details"
+            icon={<BookOpen size={20} color={theme.green} strokeWidth={1.8} />}
+            iconBg={theme.greenSoft}
+          >
+            <FormField
+              label="Class name"
+              required
+              value={name}
+              onChangeText={(t) => {
+                setName(t);
+                setErrors((p) => ({ ...p, name: null }));
+              }}
+              placeholder="e.g. Zayd bin Thabit"
+              error={errors.name}
+            />
+            <FormField
+              label="Description (optional)"
+              value={description}
+              onChangeText={setDescription}
+              placeholder="What this class covers"
+            />
+          </FormCard>
 
-            <View style={styles.fieldGroup}>
-              <CustomInput
-                label="Class Name"
-                value={name}
-                onChangeText={setName}
-                placeholder="e.g., Quran Level 1"
-                error={errors.name}
-                inputAccessoryViewID="done_accessory"
-              />
+          {/* Section 2: Schedule and size (Navy badge — Board 25) */}
+          <FormCard
+            title="Schedule and size"
+            icon={<GraduationCap size={20} color={theme.navy} strokeWidth={1.8} />}
+            iconBg={theme.navySoft}
+          >
+            <FormSelect
+              label="Schedule"
+              required
+              value={schedule}
+              options={scheduleOptions}
+              onValueChange={setSchedule}
+              error={errors.schedule}
+            />
+            <FormField
+              label="Student capacity"
+              required
+              value={expectedStudents}
+              onChangeText={(t) => {
+                setExpectedStudents(t.replace(/\D/g, ''));
+                setErrors((p) => ({ ...p, expectedStudents: null }));
+              }}
+              placeholder="e.g. 20"
+              keyboardType="number-pad"
+              error={errors.expectedStudents}
+            />
+          </FormCard>
 
-              <CustomInput
-                label="Description (Optional)"
-                value={description}
-                onChangeText={setDescription}
-                placeholder="Brief description of the class..."
-                multiline
-                inputAccessoryViewID="done_accessory"
-              />
-            </View>
-          </View>
-        </View>
-
-        {/* Schedule Section */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.muted }]}>
-            SCHEDULE & SIZE
-          </Text>
-          <View style={[styles.formCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-            <View style={styles.sectionHeader}>
-              <View style={[styles.sectionIconContainer, { backgroundColor: theme.secondaryGreen + '15' }]}>
-                <Calendar size={18} color={theme.secondaryGreen} strokeWidth={2} />
-              </View>
-              <Text style={[styles.sectionTitle, { color: theme.primary }]}>
-                Settings
-              </Text>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <CustomPicker
-                label="Schedule"
-                value={schedule}
-                options={SCHEDULE_OPTIONS}
-                onValueChange={setSchedule}
-                placeholder="Select schedule"
-                error={errors.schedule}
-              />
-
-              <CustomPicker
-                label="Assign Teacher (Optional)"
+          {/* Section 3: Teacher (Gold badge — Board 25) */}
+          {!editing || isAdmin ? (
+            <FormCard
+              title="Teacher"
+              icon={<User size={20} color={theme.goldText} strokeWidth={1.8} />}
+              iconBg={theme.goldSoft}
+            >
+              <FormSelect
+                label="Assign a teacher (optional)"
                 value={teacherId}
-                options={[
-                  { value: '', label: 'No teacher assigned' },
-                  ...teachers.map(t => ({ value: t.uid, label: t.name }))
-                ]}
+                options={teacherOptions}
                 onValueChange={setTeacherId}
-                placeholder="Select teacher"
+                placeholder="Skip for now"
+                hint={editing ? undefined : 'A join code is made when you create the class.'}
               />
+            </FormCard>
+          ) : null}
 
-              <CustomInput
-                label="Expected Students"
-                value={expectedStudents}
-                onChangeText={setExpectedStudents}
-                placeholder="20"
-                keyboardType="number-pad"
-                error={errors.expectedStudents}
-                inputAccessoryViewID="done_accessory"
-              />
-            </View>
-          </View>
-        </View>
-
-        {/* Info Card */}
-        <View style={[styles.infoCard, { backgroundColor: theme.info + '10', borderLeftColor: theme.info }]}>
-          <FileText size={16} color={theme.info} />
-          <Text style={[styles.infoText, { color: theme.info }]}>
-            A unique 6-character join code will be generated automatically.
-          </Text>
-        </View>
-
-        {/* Submit Button */}
-        <TouchableOpacity
-          style={[
-            styles.submitButton,
-            { backgroundColor: theme.secondaryGreen },
-            submitting && styles.buttonDisabled
-          ]}
-          onPress={handleSubmit}
-          disabled={submitting}
-          activeOpacity={0.8}
-        >
-          {submitting ? (
-            <ActivityIndicator size="small" color={theme.white} />
-          ) : (
-            <>
-              <CheckCircle size={20} color={theme.white} strokeWidth={2.5} />
-              <Text style={[styles.submitButtonText, { color: theme.white }]}>Create Class</Text>
-            </>
-          )}
-        </TouchableOpacity>
-      </ScrollView>
-
-      <KeyboardDoneButton />
+          <FormSubmitButton
+            label={editing ? 'Save changes' : 'Create class'}
+            onPress={handleSubmit}
+            loading={submitting}
+          />
+          <View style={{ height: 24 }} />
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  floatingBackButton: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 50 : 20,
-    left: 20,
-    width: 44,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 1000,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  contentContainer: {
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 40,
-  },
-  // Header Card
-  headerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 20,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginBottom: 24,
-  },
-  avatarLarge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 2,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 16,
-  },
-  headerDetails: {
-    flex: 1,
-  },
-  headerLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 4,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    marginBottom: 4,
-    letterSpacing: -0.3,
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  // Section
-  section: {
-    marginBottom: 24,
-  },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginBottom: 8,
-  },
-  formCard: {
-    padding: 16,
-    borderRadius: 16,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-    gap: 10,
-  },
-  sectionIconContainer: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-    flex: 1,
-  },
-  fieldGroup: {
-    gap: 14,
-  },
-  // Info Card
-  infoCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 12,
-    borderLeftWidth: 4,
-    marginBottom: 20,
-    gap: 10,
-  },
-  infoText: {
-    fontSize: 13,
-    fontWeight: '500',
-    lineHeight: 20,
-    flex: 1,
-  },
-  // Submit Button
-  submitButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
-    borderRadius: 14,
-    marginTop: 8,
-    marginBottom: 8,
-    gap: 8,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.25,
-        shadowRadius: 10,
-      },
-      android: {
-        elevation: 8,
-      },
-    }),
-  },
-  submitButtonText: {
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
+  container: { flex: 1 },
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 32,
+    gap: 12,
   },
 });

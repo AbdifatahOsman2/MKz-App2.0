@@ -13,10 +13,14 @@ import {
   setupNotificationResponseHandler,
 } from './src/services/notificationService';
 
-// Fonts - Sans for UI & Body
-import { useFonts, IBMPlexSans_400Regular, IBMPlexSans_500Medium } from '@expo-google-fonts/ibm-plex-sans';
-// Fonts - Serif for Headers
-import { IBMPlexSerif_600SemiBold, IBMPlexSerif_700Bold } from '@expo-google-fonts/ibm-plex-serif';
+// Fonts — Figtree (Alrahma Academy Design System)
+import {
+  useFonts,
+  Figtree_400Regular,
+  Figtree_500Medium,
+  Figtree_600SemiBold,
+  Figtree_700Bold,
+} from '@expo-google-fonts/figtree';
 
 // Context
 import { UserProvider, UserContext } from './src/context/UserContext';
@@ -34,6 +38,7 @@ import LiquidGlassTabBar from './src/components/LiquidGlassTabBar';
 // Auth Screens
 import ParentLogin from './src/screens/ParentLogin';
 import StaffLogin from './src/screens/StaffLogin';
+import ForgotPassword from './src/screens/ForgotPassword';
 import OnboardingScreen from './src/screens/OnboardingScreen';
 
 // Tab Screens
@@ -57,6 +62,7 @@ import AllLessons from './src/screens/AllLessons';
 
 // Tracking Screens
 import AttendanceView from './src/screens/AttendanceView';
+import ClassAttendance from './src/screens/ClassAttendance';
 import BehaviorView from './src/screens/BehaviorView';
 import BehaviorHistory from './src/screens/BehaviorHistory';
 import BehaviorSettings from './src/screens/BehaviorSettings';
@@ -66,7 +72,6 @@ import Help from './src/screens/Help';
 import Rules from './src/screens/Rules';
 import MadrasahRules from './src/screens/MadrasahRules';
 import HelpSupport from './src/screens/HelpSupport';
-import AIInsights from './src/screens/AIInsights';
 import PaymentTracking from './src/screens/PaymentTracking';
 
 const Stack = createNativeStackNavigator();
@@ -74,12 +79,10 @@ const Tab = createBottomTabNavigator();
 
 export default function App() {
   const [fontsLoaded] = useFonts({
-    // Sans for UI & Body
-    IBMPlexSans_400Regular,
-    IBMPlexSans_500Medium,
-    // Serif for Headers
-    IBMPlexSerif_600SemiBold,
-    IBMPlexSerif_700Bold,
+    Figtree_400Regular,
+    Figtree_500Medium,
+    Figtree_600SemiBold,
+    Figtree_700Bold,
   });
 
   if (!fontsLoaded) {
@@ -110,6 +113,8 @@ const MainTabs = () => {
       tabBar={(props) => <LiquidGlassTabBar {...props} />}
       screenOptions={{
         headerShown: false,
+        lazy: true,
+        freezeOnBlur: true,
       }}
     >
       <Tab.Screen
@@ -201,7 +206,13 @@ const AppContent = () => {
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <NavigationContainer ref={navigationRef}>
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
+        <Stack.Navigator
+          screenOptions={{
+            headerShown: false,
+            animation: 'slide_from_right',
+            gestureEnabled: true,
+          }}
+        >
           {!user ? (
             // Auth Stack
             <>
@@ -210,6 +221,7 @@ const AppContent = () => {
               )}
               <Stack.Screen name="ParentLogin" component={ParentLogin} />
               <Stack.Screen name="StaffLogin" component={StaffLogin} />
+              <Stack.Screen name="ForgotPassword" component={ForgotPassword} />
             </>
           ) : (
             // Main App with Tabs
@@ -226,12 +238,12 @@ const AppContent = () => {
               <Stack.Screen name="LessonList" component={LessonList} />
               <Stack.Screen name="AllLessons" component={AllLessons} />
               <Stack.Screen name="AttendanceView" component={AttendanceView} />
+              <Stack.Screen name="ClassAttendance" component={ClassAttendance} />
               <Stack.Screen name="BehaviorView" component={BehaviorView} />
               <Stack.Screen name="BehaviorHistory" component={BehaviorHistory} />
               {user.type === 'admin' && (
                 <>
                   <Stack.Screen name="BehaviorSettings" component={BehaviorSettings} />
-                  <Stack.Screen name="AIInsights" component={AIInsights} />
                   <Stack.Screen name="PaymentTracking" component={PaymentTracking} />
                 </>
               )}

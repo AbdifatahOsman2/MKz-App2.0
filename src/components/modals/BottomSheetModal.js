@@ -10,6 +10,7 @@ import {
 import { useTheme } from '../../context/ThemeContext';
 import { ModalHeader } from './ModalHeader';
 
+// Centred pop-up (the name is kept so existing screens keep working)
 export const BottomSheetModal = ({
     visible,
     onClose,
@@ -23,7 +24,7 @@ export const BottomSheetModal = ({
         <Modal
             visible={visible}
             transparent
-            animationType="slide"
+            animationType="fade"
             onRequestClose={onClose}
         >
             <KeyboardAvoidingView
@@ -31,7 +32,7 @@ export const BottomSheetModal = ({
                 style={styles.keyboardView}
             >
                 <TouchableOpacity
-                    style={styles.backdrop}
+                    style={StyleSheet.absoluteFill}
                     activeOpacity={1}
                     onPress={onClose}
                 />
@@ -47,26 +48,13 @@ export const BottomSheetModal = ({
 const styles = StyleSheet.create({
     keyboardView: {
         flex: 1,
-        backgroundColor: 'rgba(0, 0, 0, 0.5)',
-        justifyContent: 'flex-end',
-    },
-    backdrop: {
-        flex: 1,
+        justifyContent: 'center',
+        paddingHorizontal: 20,
+        backgroundColor: 'rgba(10,14,24,0.6)',
     },
     content: {
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
+        borderRadius: 28,
         maxHeight: '85%',
-        ...Platform.select({
-            ios: {
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: -4 },
-                shadowOpacity: 0.15,
-                shadowRadius: 12,
-            },
-            android: {
-                elevation: 16,
-            },
-        }),
+        overflow: 'hidden',
     },
 });

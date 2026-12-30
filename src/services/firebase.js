@@ -1,7 +1,10 @@
 // Firebase configuration and initialization
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { Platform } from 'react-native';
-import { getFirestore, doc, updateDoc, arrayUnion, arrayRemove, getDoc, Timestamp, serverTimestamp, deleteField, deleteDoc, writeBatch, collection, query, where, getDocs, addDoc, setDoc } from 'firebase/firestore';
+import { getFirestore, doc, arrayUnion, arrayRemove, getDoc, Timestamp, serverTimestamp, deleteField, collection, query, where, getDocs } from 'firebase/firestore';
+import { addDoc, deleteDoc, setDoc, updateDoc, writeBatch } from './firestoreWrites';
+import { withBehaviorScores } from './behaviorScores';
+import { behaviorStatus } from '../utils/behavior';
 import { deleteUser, createUserWithEmailAndPassword, updatePassword, signOut, initializeAuth, getReactNativePersistence, getAuth } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -867,30 +870,25 @@ export const getStudentsByClassId = async (classId) => {
       return [];
     }
 
-    const classData = classSnap.data();
-    const studentIds = classData.students || [];
+    // A student belongs if they are on the class list or their record names this class.
+    // The two can drift apart, which left class screens with missing students.
+    const listed = classSnap.data().students || [];
+    const named = await getDocs(query(collection(db, 'students'), where('classId', '==', classId)));
+    const byId = new Map(named.docs.map(d => [d.id, { id: d.id, ...d.data() }]));
 
-    if (studentIds.length === 0) {
-      return [];
-    }
-
-    // OPTIMIZATION: Fetch all students in parallel instead of sequentially
-    const studentPromises = studentIds.map(studentId => {
-      const studentRef = doc(db, 'students', studentId);
-      return getDoc(studentRef).catch(err => {
-        console.error(`Error fetching student ${studentId}:`, err);
-        return null; // Return null for failed fetches
-      });
+    const snaps = await Promise.all(
+      listed.filter(id => !byId.has(id)).map(id =>
+        getDoc(doc(db, 'students', id)).catch(err => {
+          console.error(`Error fetching student ${id}:`, err);
+          return null;
+        })
+      )
+    );
+    snaps.forEach(snap => {
+      if (snap?.exists()) byId.set(snap.id, { id: snap.id, ...snap.data() });
     });
 
-    const studentSnaps = await Promise.all(studentPromises);
-
-    // Filter out null values (failed fetches) and non-existent documents
-    const students = studentSnaps
-      .filter(snap => snap && snap.exists())
-      .map(snap => ({ id: snap.id, ...snap.data() }));
-
-    return students;
+    return [...byId.values()];
   } catch (error) {
     console.error('Error in getStudentsByClassId:', error);
     return [];
@@ -1531,12 +1529,7 @@ export const DEFAULT_BEHAVIOR_CATEGORIES = [
  * @param {number} score - Current behavior score (0-100)
  * @returns {string} Status: 'excellent', 'good', 'needs_improvement', 'suspended'
  */
-export const getBehaviorStatus = (score) => {
-  if (score >= 85) return 'excellent';
-  if (score >= 70) return 'good';
-  if (score >= 51) return 'needs_improvement';
-  return 'suspended';
-};
+export const getBehaviorStatus = behaviorStatus;
 
 /**
  * Get current month in YYYY-MM format
@@ -1625,70 +1618,6 @@ export const updateBehaviorCategory = async (categoryId, data) => {
 };
 
 /**
- * Calculate behavior score from incidents
- * @param {Array} incidents - Array of incidents for the month
- * @returns {number} Score (100 - total deductions, min 0)
- */
-export const calculateBehaviorScore = (incidents) => {
-  const totalDeductions = incidents.reduce((sum, incident) => sum + (incident.pointsDeducted || 0), 0);
-  return Math.max(0, 100 - totalDeductions);
-};
-
-/**
- * Create a new behavior incident and update student score
- * @param {Object} incident - Incident data
- * @returns {Object} Created incident with ID
- */
-export const createBehaviorIncident = async (incident) => {
-  try {
-    const currentMonth = getCurrentBehaviorMonth();
-
-    // Validate points don't exceed category max (except 'other')
-    if (incident.category !== 'other') {
-      const categories = await getBehaviorCategories();
-      const category = categories.find(c => c.name === incident.category);
-      if (category && incident.pointsDeducted > category.maxPoints) {
-        throw new Error(`Points cannot exceed ${category.maxPoints} for ${category.label}`);
-      }
-    }
-
-    const newIncident = {
-      studentId: incident.studentId,
-      teacherId: incident.teacherId,
-      teacherName: incident.teacherName || '',
-      classId: incident.classId || '',
-      category: incident.category,
-      categoryLabel: incident.categoryLabel || incident.category,
-      pointsDeducted: Number(incident.pointsDeducted) || 0,
-      description: incident.description || '',
-      month: currentMonth,
-      createdAt: new Date().toISOString()
-    };
-
-    // Create incident
-    const docRef = await addDoc(collection(db, 'behaviorIncidents'), newIncident);
-
-    // Get all incidents for this month to recalculate score
-    const monthIncidents = await getStudentIncidents(incident.studentId, currentMonth);
-    const newScore = calculateBehaviorScore([...monthIncidents, newIncident]);
-    const newStatus = getBehaviorStatus(newScore);
-
-    // Update student's behavior score
-    const studentRef = doc(db, 'students', incident.studentId);
-    await updateDoc(studentRef, {
-      behaviorScore: newScore,
-      behaviorStatus: newStatus,
-      behaviorMonth: currentMonth,
-      lastBehaviorUpdate: new Date().toISOString()
-    });
-
-    return { id: docRef.id, ...newIncident, newScore, newStatus };
-  } catch (error) {
-    throw error;
-  }
-};
-
-/**
  * Get incidents for a student in a specific month
  * @param {string} studentId - Student ID
  * @param {string} month - Month in YYYY-MM format (optional, defaults to current)
@@ -1720,62 +1649,6 @@ export const getStudentIncidents = async (studentId, month = null) => {
 };
 
 /**
- * Get behavior summary for a student
- * @param {string} studentId - Student ID
- * @param {string} month - Month in YYYY-MM format (optional)
- * @returns {Object} Summary with score, status, breakdown
- */
-export const getStudentBehaviorSummary = async (studentId, month = null) => {
-  try {
-    const targetMonth = month || getCurrentBehaviorMonth();
-    const incidents = await getStudentIncidents(studentId, targetMonth);
-
-    // Calculate breakdown by category
-    const breakdown = {};
-    incidents.forEach(incident => {
-      const cat = incident.category;
-      if (!breakdown[cat]) {
-        breakdown[cat] = {
-          label: incident.categoryLabel || cat,
-          count: 0,
-          totalPoints: 0
-        };
-      }
-      breakdown[cat].count += 1;
-      breakdown[cat].totalPoints += incident.pointsDeducted || 0;
-    });
-
-    const score = calculateBehaviorScore(incidents);
-    const status = getBehaviorStatus(score);
-
-    // Get student data for suspension info
-    const student = await getStudentById(studentId);
-
-    return {
-      studentId,
-      month: targetMonth,
-      score,
-      status,
-      totalIncidents: incidents.length,
-      totalDeductions: 100 - score,
-      breakdown,
-      suspendedUntil: student.suspendedUntil || null,
-      incidents
-    };
-  } catch (error) {
-    return {
-      studentId,
-      score: 100,
-      status: 'excellent',
-      totalIncidents: 0,
-      totalDeductions: 0,
-      breakdown: {},
-      incidents: []
-    };
-  }
-};
-
-/**
  * Set or clear suspension for a student
  * @param {string} studentId - Student ID
  * @param {Date|string|null} suspendUntil - Suspension end date or null to clear
@@ -1792,62 +1665,6 @@ export const setSuspension = async (studentId, suspendUntil) => {
 
     await updateDoc(studentRef, updateData);
     return true;
-  } catch (error) {
-    throw error;
-  }
-};
-
-/**
- * Check and reset behavior score if new month
- * Call this when loading student data
- * @param {string} studentId - Student ID
- * @returns {boolean} True if reset was performed
- */
-export const checkAndResetBehaviorScore = async (studentId) => {
-  try {
-    const currentMonth = getCurrentBehaviorMonth();
-    const student = await getStudentById(studentId);
-
-    // If behaviorMonth doesn't exist or is different from current month
-    if (!student.behaviorMonth || student.behaviorMonth !== currentMonth) {
-      const studentRef = doc(db, 'students', studentId);
-      await updateDoc(studentRef, {
-        behaviorScore: 100,
-        behaviorStatus: 'excellent',
-        behaviorMonth: currentMonth,
-        lastBehaviorReset: new Date().toISOString()
-      });
-
-      return true;
-    }
-
-    return false;
-  } catch (error) {
-    return false;
-  }
-};
-
-/**
- * Admin: Reset all students' behavior scores (manual monthly reset)
- */
-export const adminResetAllBehavior = async () => {
-  try {
-    const currentMonth = getCurrentBehaviorMonth();
-    const students = await getAllStudents();
-    const batch = writeBatch(db);
-
-    for (const student of students) {
-      const studentRef = doc(db, 'students', student.id);
-      batch.update(studentRef, {
-        behaviorScore: 100,
-        behaviorStatus: 'excellent',
-        behaviorMonth: currentMonth,
-        lastBehaviorReset: new Date().toISOString()
-      });
-    }
-
-    await batch.commit();
-    return { resetCount: students.length, month: currentMonth };
   } catch (error) {
     throw error;
   }
@@ -1953,220 +1770,30 @@ export const cleanupStudentStudyTypes = async () => {
 };
 
 /**
- * Admin: Override a student's behavior score
- * @param {string} studentId - Student ID
- * @param {number} newScore - New score (0-100)
- * @param {string} reason - Reason for override
- */
-export const adminOverrideScore = async (studentId, newScore, reason = '') => {
-  try {
-    const score = Math.max(0, Math.min(100, Number(newScore)));
-    const status = getBehaviorStatus(score);
-    const currentMonth = getCurrentBehaviorMonth();
-
-    const studentRef = doc(db, 'students', studentId);
-    await updateDoc(studentRef, {
-      behaviorScore: score,
-      behaviorStatus: status,
-      behaviorMonth: currentMonth,
-      lastBehaviorUpdate: new Date().toISOString()
-    });
-
-    // Log the override as a special incident
-    await addDoc(collection(db, 'behaviorIncidents'), {
-      studentId,
-      teacherId: 'admin',
-      teacherName: 'Admin Override',
-      category: 'admin_override',
-      categoryLabel: 'Admin Score Override',
-      pointsDeducted: 0,
-      description: `Score manually set to ${score}. Reason: ${reason || 'No reason provided'}`,
-      month: currentMonth,
-      isOverride: true,
-      newScore: score,
-      createdAt: new Date().toISOString()
-    });
-
-    return { studentId, newScore: score, status };
-  } catch (error) {
-    throw error;
-  }
-};
-
-/**
- * Delete a behavior incident and recalculate score
- * @param {string} incidentId - Incident ID
- * @param {string} studentId - Student ID (for recalculation)
- */
-export const deleteBehaviorIncident = async (incidentId, studentId) => {
-  try {
-    // Delete the incident
-    await deleteDoc(doc(db, 'behaviorIncidents', incidentId));
-
-    // Recalculate score
-    const currentMonth = getCurrentBehaviorMonth();
-    const incidents = await getStudentIncidents(studentId, currentMonth);
-    const newScore = calculateBehaviorScore(incidents);
-    const newStatus = getBehaviorStatus(newScore);
-
-    // Update student score
-    const studentRef = doc(db, 'students', studentId);
-    await updateDoc(studentRef, {
-      behaviorScore: newScore,
-      behaviorStatus: newStatus,
-      lastBehaviorUpdate: new Date().toISOString()
-    });
-
-    return { newScore, newStatus };
-  } catch (error) {
-    throw error;
-  }
-};
-
-/**
  * Get behavior summary for an entire class
  * @param {string} classId - Class ID
  * @returns {Object} Class behavior summary
  */
 export const getClassBehaviorSummary = async (classId) => {
-  try {
-    const currentMonth = getCurrentBehaviorMonth();
+  const roster = await withBehaviorScores(await getStudentsByClassId(classId));
+  const students = roster
+    .map((student) => ({
+      id: student.id,
+      name: student.name || `${student.firstName || ''} ${student.lastName || ''}`.trim(),
+      score: student.behaviorScore,
+      status: student.behaviorStatus,
+    }))
+    .sort((a, b) => a.score - b.score); // lowest first to highlight problems
+  const count = (status) => students.filter((s) => s.status === status).length;
 
-    // Get class data
-    const classRef = doc(db, 'classes', classId);
-    const classSnap = await getDoc(classRef);
-
-    if (!classSnap.exists()) {
-      throw new Error('Class not found');
-    }
-
-    const classData = classSnap.data();
-    const studentIds = classData.students || [];
-
-    if (studentIds.length === 0) {
-      return {
-        classId,
-        className: classData.name,
-        totalStudents: 0,
-        averageScore: 100,
-        suspendedCount: 0,
-        needsImprovementCount: 0,
-        excellentCount: 0,
-        students: []
-      };
-    }
-
-    // Get all students' behavior data
-    const studentSummaries = [];
-    let totalScore = 0;
-    let suspendedCount = 0;
-    let needsImprovementCount = 0;
-    let excellentCount = 0;
-
-    for (const studentId of studentIds) {
-      try {
-        const student = await getStudentById(studentId);
-
-        // Check for monthly reset
-        await checkAndResetBehaviorScore(studentId);
-
-        const score = student.behaviorScore ?? 100;
-        const status = student.behaviorStatus || getBehaviorStatus(score);
-
-        totalScore += score;
-
-        if (status === 'suspended') suspendedCount++;
-        else if (status === 'needs_improvement') needsImprovementCount++;
-        else if (status === 'excellent') excellentCount++;
-
-        studentSummaries.push({
-          id: studentId,
-          name: student.name || `${student.firstName} ${student.lastName}`.trim(),
-          score,
-          status,
-          suspendedUntil: student.suspendedUntil
-        });
-      } catch (e) {
-        // Skip invalid students
-      }
-    }
-
-    // Sort by score (lowest first to highlight problems)
-    studentSummaries.sort((a, b) => a.score - b.score);
-
-    return {
-      classId,
-      className: classData.name,
-      month: currentMonth,
-      totalStudents: studentSummaries.length,
-      averageScore: studentSummaries.length > 0 ? Math.round(totalScore / studentSummaries.length) : 100,
-      suspendedCount,
-      needsImprovementCount,
-      excellentCount,
-      goodCount: studentSummaries.length - suspendedCount - needsImprovementCount - excellentCount,
-      students: studentSummaries
-    };
-  } catch (error) {
-    throw error;
-  }
+  return {
+    classId,
+    totalStudents: students.length,
+    averageScore: students.length ? Math.round(students.reduce((sum, s) => sum + s.score, 0) / students.length) : 100,
+    suspendedCount: count('suspended'),
+    needsImprovementCount: count('needs_improvement'),
+    goodCount: count('good'),
+    excellentCount: count('excellent'),
+    students,
+  };
 };
-
-/**
- * Get school-wide behavior statistics (for admin dashboard)
- */
-export const getSchoolBehaviorStats = async () => {
-  try {
-    const currentMonth = getCurrentBehaviorMonth();
-    const students = await getAllStudents();
-
-    let totalScore = 0;
-    let suspendedCount = 0;
-    let needsImprovementCount = 0;
-    let excellentCount = 0;
-    let goodCount = 0;
-
-    const suspendedStudents = [];
-
-    for (const student of students) {
-      const score = student.behaviorScore ?? 100;
-      const status = student.behaviorStatus || getBehaviorStatus(score);
-
-      totalScore += score;
-
-      if (status === 'suspended') {
-        suspendedCount++;
-        suspendedStudents.push({
-          id: student.id,
-          name: student.name || `${student.firstName} ${student.lastName}`.trim(),
-          score,
-          suspendedUntil: student.suspendedUntil,
-          classId: student.classId
-        });
-      } else if (status === 'needs_improvement') {
-        needsImprovementCount++;
-      } else if (status === 'excellent') {
-        excellentCount++;
-      } else {
-        goodCount++;
-      }
-    }
-
-    return {
-      month: currentMonth,
-      totalStudents: students.length,
-      averageScore: students.length > 0 ? Math.round(totalScore / students.length) : 100,
-      suspendedCount,
-      needsImprovementCount,
-      goodCount,
-      excellentCount,
-      suspendedStudents
-    };
-  } catch (error) {
-    return {
-      totalStudents: 0,
-      averageScore: 100,
-      suspendedCount: 0,
-      suspendedStudents: []
-    };
-  }
-}; 

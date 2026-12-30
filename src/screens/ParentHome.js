@@ -1,27 +1,39 @@
-import React, { useContext, useState, useEffect, useCallback } from 'react';
+import React, { useContext, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   View,
   Text,
   StyleSheet,
-  Image,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   ScrollView,
   RefreshControl,
   ActivityIndicator,
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
-import { useNavigation } from '@react-navigation/native';
-import { Bell, Users, BookOpen, ChevronRight, Award, Calendar, Clock, X, ClipboardList } from 'lucide-react-native';
-import { collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { Bell, ChevronRight, Clock, X } from 'lucide-react-native';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db, getAllAnnouncements } from '../services/firebase.js';
-import { readCacheStale, writeCache } from '../utils/cacheUtils';
+import { readCacheSync, readCacheStale, writeCache } from '../utils/cacheUtils';
+import AlrahmaHeader from '../components/AlrahmaHeader';
+import ChildCard from '../components/ChildCard';
+import { fonts } from '../theme';
+import { withBehaviorScores } from '../services/behaviorScores';
 
-const CHILDREN_CACHE_KEY = '@parent_children_cache';
+const CHILDREN_CACHE_KEY = '@parent_children_cache_v2';
 const ANNOUNCEMENTS_CACHE_KEY = '@parent_announcements_cache';
+
+const formatTodayDate = () =>
+  new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
 
 export default function ParentHome() {
   const { theme } = useTheme();
@@ -29,58 +41,35 @@ export default function ParentHome() {
   const navigation = useNavigation();
   const { t } = useTranslation();
 
-  const [children, setChildren] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = user?.familyCode ? `${CHILDREN_CACHE_KEY}_${user.familyCode}` : null;
+  const cachedChildren = cacheKey ? readCacheSync(cacheKey)?.data : null;
+  const [children, setChildren] = useState(cachedChildren || []);
+  const [loading, setLoading] = useState(!cachedChildren);
   const [refreshing, setRefreshing] = useState(false);
-  const [announcements, setAnnouncements] = useState([]);
+  const [announcements, setAnnouncements] = useState(
+    () => readCacheSync(ANNOUNCEMENTS_CACHE_KEY)?.data || []
+  );
   const [announcementModalVisible, setAnnouncementModalVisible] = useState(false);
 
-  // Get time-based greeting
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour >= 5 && hour < 12) return t('greetings.morning');
-    if (hour >= 12 && hour < 17) return t('greetings.afternoon');
-    return t('greetings.evening');
-  };
-
-  // Get time-based illustration
-  const getIllustration = () => {
-    const hour = new Date().getHours();
-    if (hour >= 5 && hour < 12) return require('../../assets/morning.png');
-    if (hour >= 12 && hour < 17) return require('../../assets/afternoon.png');
-    return require('../../assets/evening.png');
-  };
-
-  // Load children data (SWR)
   const loadChildren = async (forceRefresh = false) => {
     if (!user?.familyCode) {
       setLoading(false);
       return;
     }
-
     try {
       const cacheKey = `${CHILDREN_CACHE_KEY}_${user.familyCode}`;
-
-      // Show cached data instantly
       if (!forceRefresh) {
         const cached = await readCacheStale(cacheKey);
         if (cached) {
           setChildren(cached.data);
           setLoading(false);
-          if (!cached.isStale) return; // Fresh cache, skip network
+          if (!cached.isStale) return;
         }
       }
-
-      // Fetch fresh from Firebase
       const studentsRef = collection(db, 'students');
       const q = query(studentsRef, where('familyCode', '==', user.familyCode));
       const snapshot = await getDocs(q);
-
-      const childrenData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-
+      const childrenData = await withBehaviorScores(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
       setChildren(childrenData);
       await writeCache(cacheKey, childrenData);
     } catch (error) {
@@ -90,7 +79,6 @@ export default function ParentHome() {
     }
   };
 
-  // Load announcements for parents (SWR)
   const loadAnnouncements = async (forceRefresh = false) => {
     try {
       if (!forceRefresh) {
@@ -100,7 +88,6 @@ export default function ParentHome() {
           if (!cached.isStale) return;
         }
       }
-
       const data = await getAllAnnouncements('parents');
       setAnnouncements(data || []);
       await writeCache(ANNOUNCEMENTS_CACHE_KEY, data || []);
@@ -109,10 +96,12 @@ export default function ParentHome() {
     }
   };
 
-  useEffect(() => {
-    loadChildren();
-    loadAnnouncements();
-  }, [user]);
+  useFocusEffect(
+    useCallback(() => {
+      loadChildren();
+      loadAnnouncements();
+    }, [user])
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -120,131 +109,23 @@ export default function ParentHome() {
     setRefreshing(false);
   }, [user]);
 
-  // Calculate behavior score color
-  const getScoreColor = (score) => {
-    if (score >= 85) return theme.success;
-    if (score >= 70) return theme.warning;
-    return theme.error;
-  };
-
-  // Get last lesson info
-  const getLastLessonInfo = (child) => {
-    const lessons = child.lessons || [];
-    if (lessons.length === 0) return null;
-    const lastLesson = lessons[0];
-    const date = lastLesson.date?.toDate?.() || new Date(lastLesson.date);
-    return {
-      type: lastLesson.type || 'Lesson',
-      date: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      status: lastLesson.status || 'completed'
-    };
-  };
-
-  // Format announcement date
   const formatAnnouncementDate = (dateStr) => {
     if (!dateStr) return '';
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return new Date(dateStr).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
   };
 
-  // Check if child has pending homework
-  const hasPendingHomework = (child) => {
-    const lessons = child.lessons || [];
-    return lessons.some(lesson =>
-      lesson.homework &&
-      lesson.homework.status !== 'completed' &&
-      lesson.homework.status !== 'needs_help'
-    );
-  };
+  const sortedChildren = [...children].sort((a, b) =>
+    String(a.firstName || a.name || '').localeCompare(String(b.firstName || b.name || ''))
+  );
+  const latestNews = announcements[0];
 
-  const renderChildCard = (child) => {
-    const behaviorScore = child.behaviorScore || 100;
-    const studyType = child.studyType || 'Quran';
-    const firstName = child.firstName || child.name?.split(' ')[0] || 'Student';
-    const age = child.age || '';
-    const lastLesson = getLastLessonInfo(child);
-
-    return (
-      <TouchableOpacity
-        key={child.id}
-        style={[styles.childCard, { backgroundColor: theme.card, ...theme.shadows.md }]}
-        onPress={() => navigation.navigate('ChildView', { studentId: child.id })}
-        activeOpacity={0.7}
-      >
-        {/* Top Row: Avatar & Name */}
-        <View style={styles.childCardTop}>
-          <View style={[styles.avatar, { backgroundColor: theme.primary + '15' }]}>
-            <Text style={[styles.avatarText, { color: theme.primary }]}>
-              {firstName.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-          <View style={styles.childMainInfo}>
-            <Text style={[styles.childName, { color: theme.primary }]}>
-              {firstName} {child.lastName || ''}
-            </Text>
-            {age && (
-              <Text style={[styles.childAge, { color: theme.muted }]}>
-                {age} {t('common.yearsOld')}
-              </Text>
-            )}
-          </View>
-          <View style={styles.cardRightSection}>
-            {hasPendingHomework(child) && (
-              <View style={[styles.homeworkBadge, {
-                backgroundColor: theme.info + '25',
-                borderWidth: 1.5,
-                borderColor: theme.info
-              }]}>
-                <ClipboardList size={14} color={theme.info} strokeWidth={2.5} />
-                <Text style={[styles.homeworkBadgeText, { color: theme.info }]}>{t('parentHome.homework')}</Text>
-              </View>
-            )}
-            <ChevronRight size={22} color={theme.muted} />
-          </View>
-        </View>
-
-        {/* Divider */}
-        <View style={[styles.cardDivider, { backgroundColor: theme.border }]} />
-
-        {/* Bottom Row: Details */}
-        <View style={styles.childCardBottom}>
-          {/* Study Type */}
-          <View style={styles.detailItem}>
-            <View style={[styles.detailIcon, { backgroundColor: studyType === 'Arabic' ? theme.info + '15' : theme.secondaryGreen + '15' }]}>
-              <BookOpen size={14} color={studyType === 'Arabic' ? theme.info : theme.secondaryGreen} />
-            </View>
-            <View>
-              <Text style={[styles.detailLabel, { color: theme.muted }]}>{t('parentHome.program')}</Text>
-              <Text style={[styles.detailValue, { color: theme.primary }]}>{studyType}</Text>
-            </View>
-          </View>
-
-          {/* Behavior Score */}
-          <View style={styles.detailItem}>
-            <View style={[styles.detailIcon, { backgroundColor: getScoreColor(behaviorScore) + '15' }]}>
-              <Award size={14} color={getScoreColor(behaviorScore)} />
-            </View>
-            <View>
-              <Text style={[styles.detailLabel, { color: theme.muted }]}>{t('parentHome.behavior')}</Text>
-              <Text style={[styles.detailValue, { color: getScoreColor(behaviorScore) }]}>{behaviorScore}/100</Text>
-            </View>
-          </View>
-
-          {/* Last Lesson */}
-          {lastLesson && (
-            <View style={styles.detailItem}>
-              <View style={[styles.detailIcon, { backgroundColor: theme.warning + '15' }]}>
-                <Calendar size={14} color={theme.warning} />
-              </View>
-              <View>
-                <Text style={[styles.detailLabel, { color: theme.muted }]}>{t('parentHome.lastLesson')}</Text>
-                <Text style={[styles.detailValue, { color: theme.primary }]}>{lastLesson.date}</Text>
-              </View>
-            </View>
-          )}
-        </View>
-      </TouchableOpacity>
-    );
+  const openAnnouncements = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setAnnouncementModalVisible(true);
   };
 
   return (
@@ -253,134 +134,137 @@ export default function ParentHome() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.navy} />
         }
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Image
-              source={require('../../assets/icon.png')}
-              style={styles.appIcon}
-              resizeMode="contain"
-            />
-            <View>
-              <Text style={[styles.greetingText, { color: theme.primary }]}>
-                {getGreeting()}
-              </Text>
-            </View>
-          </View>
+        <AlrahmaHeader
+          showLogo
+          title="Assalamu alaikum"
+          subtitle={formatTodayDate()}
+          titleSize={24}
+          logoSize={54}
+          rightContent={
+            <TouchableOpacity
+              accessibilityLabel="Announcements"
+              onPress={openAnnouncements}
+              style={[styles.bellButton, { backgroundColor: theme.card }]}
+              activeOpacity={0.75}
+            >
+              <Bell size={20} color={theme.ink} strokeWidth={1.9} />
+              {announcements.length > 0 ? (
+                <View style={[styles.bellBadge, { backgroundColor: theme.red }]}>
+                  <Text style={styles.bellBadgeText}>
+                    {announcements.length > 9 ? '9+' : announcements.length}
+                  </Text>
+                </View>
+              ) : null}
+            </TouchableOpacity>
+          }
+        />
+
+        {latestNews ? (
           <TouchableOpacity
-            onPress={() => setAnnouncementModalVisible(true)}
-            style={[styles.bellButton, { backgroundColor: theme.card }]}
-            activeOpacity={0.7}
+            activeOpacity={0.85}
+            onPress={openAnnouncements}
+            accessibilityRole="button"
+            style={[styles.news, { backgroundColor: theme.goldSoft }]}
           >
-            <Bell size={22} color={theme.primary} />
-            {announcements.length > 0 && (
-              <View style={[styles.bellBadge, { backgroundColor: theme.error }]}>
-                <Text style={styles.bellBadgeText}>{announcements.length > 9 ? '9+' : announcements.length}</Text>
-              </View>
-            )}
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.newsLabel, { color: theme.goldText }]}>
+                {t('parentHome.fromAdmin', 'From Al-Rahma Admin')}
+              </Text>
+              <Text style={[styles.newsTitle, { color: theme.ink }]} numberOfLines={1}>{latestNews.title}</Text>
+            </View>
+            <ChevronRight size={18} color={theme.goldText} />
           </TouchableOpacity>
-        </View>
+        ) : null}
 
-        {/* Time-Based Illustration */}
-        <View style={styles.illustrationContainer}>
-          <Image
-            source={getIllustration()}
-            style={styles.illustrationImage}
-            resizeMode="cover"
-          />
-        </View>
+        <Text style={[styles.sectionTitle, { color: theme.ink }]}>
+          {t('parentHome.yourChildren', 'My children')}
+        </Text>
 
-        {/* Children Section */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Users size={18} color={theme.primary} />
-            <Text style={[styles.sectionTitle, { color: theme.primary }]}>
-              {t('parentHome.yourChildren')}
-            </Text>
-            <View style={[styles.countBadge, { backgroundColor: theme.primary + '15' }]}>
-              <Text style={[styles.countText, { color: theme.primary }]}>
-                {children.length}
-              </Text>
-            </View>
+        {loading ? (
+          <View style={styles.loadingState}>
+            <ActivityIndicator size="large" color={theme.navy} />
           </View>
+        ) : sortedChildren.length === 0 ? (
+          <View style={[styles.card, { backgroundColor: theme.card }]}>
+            <Text style={[styles.emptyText, { color: theme.muted }]}>
+              {t('parentHome.noChildrenFound', 'No children found for your family code.')}
+            </Text>
+          </View>
+        ) : (
+          sortedChildren.map((child) => (
+            <ChildCard
+              key={child.id}
+              child={child}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                navigation.navigate('ChildView', { studentId: child.id });
+              }}
+            />
+          ))
+        )}
 
-          {loading ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={theme.primary} />
-            </View>
-          ) : children.length > 0 ? (
-            <View style={styles.childrenList}>
-              {children.map(renderChildCard)}
-            </View>
-          ) : (
-            <View style={[styles.emptyState, { backgroundColor: theme.card }]}>
-              <Users size={32} color={theme.muted} />
-              <Text style={[styles.emptyText, { color: theme.muted }]}>
-                {t('parentHome.noChildrenFound')}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Bottom spacing */}
-        <View style={{ height: 100 }} />
+        <View style={{ height: 112 }} />
       </ScrollView>
 
-      {/* Announcements Modal */}
+      {/* Announcements Centered Pop-up Modal */}
       <Modal
         visible={announcementModalVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
+        transparent
+        animationType="fade"
         onRequestClose={() => setAnnouncementModalVisible(false)}
       >
-        <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
-          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-            <View>
-              <Text style={[styles.modalTitle, { color: theme.primary }]}>{t('parentHome.announcements')}</Text>
-              <Text style={[styles.modalSubtitle, { color: theme.muted }]}>{t('parentHome.fromAdmin')}</Text>
-            </View>
-            <TouchableOpacity
-              style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
-              onPress={() => setAnnouncementModalVisible(false)}
-            >
-              <X size={24} color={theme.primary} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
-            {announcements.length > 0 ? (
-              announcements.map((announcement) => (
-                <View
-                  key={announcement.id}
-                  style={[styles.announcementCard, { backgroundColor: theme.card, borderColor: theme.border }]}
-                >
-                  <Text style={[styles.announcementTitle, { color: theme.primary }]}>
-                    {announcement.title}
-                  </Text>
-                  <Text style={[styles.announcementBody, { color: theme.primary }]}>
-                    {announcement.message}
-                  </Text>
-                  <View style={styles.announcementFooter}>
-                    <Clock size={12} color={theme.muted} />
-                    <Text style={[styles.announcementDate, { color: theme.muted }]}>
-                      {formatAnnouncementDate(announcement.createdAt)}
-                    </Text>
-                  </View>
-                </View>
-              ))
-            ) : (
-              <View style={styles.noAnnouncements}>
-                <Bell size={48} color={theme.muted} strokeWidth={1.5} />
-                <Text style={[styles.noAnnouncementsText, { color: theme.muted }]}>
-                  {t('parentHome.noAnnouncements')}
+        <View style={styles.popupOverlay}>
+          <TouchableWithoutFeedback onPress={() => setAnnouncementModalVisible(false)}>
+            <View style={StyleSheet.absoluteFill} />
+          </TouchableWithoutFeedback>
+          <View style={[styles.popupCard, { backgroundColor: theme.card }]}>
+            <View style={styles.popupHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalTitle, { color: theme.ink }]}>
+                  {t('parentHome.announcements', 'Announcements')}
+                </Text>
+                <Text style={[styles.modalSubtitle, { color: theme.muted }]}>
+                  {t('parentHome.fromAdmin', 'From Al-Rahma Admin')}
                 </Text>
               </View>
-            )}
-            <View style={{ height: 40 }} />
-          </ScrollView>
+              <TouchableOpacity
+                style={[styles.closeButton, { backgroundColor: theme.background }]}
+                onPress={() => setAnnouncementModalVisible(false)}
+              >
+                <X size={20} color={theme.ink} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingTop: 12, paddingBottom: 4 }}
+            >
+              {announcements.length > 0 ? (
+                announcements.map((a) => (
+                  <View key={a.id} style={[styles.announcementCard, { backgroundColor: theme.background, marginBottom: 0 }]}>
+                    <Text style={[styles.announcementTitle, { color: theme.ink }]}>{a.title}</Text>
+                    <Text style={[styles.announcementBody, { color: theme.muted }]}>{a.message}</Text>
+                    <View style={styles.announcementFooter}>
+                      <Clock size={12} color={theme.muted} />
+                      <Text style={[styles.announcementDate, { color: theme.muted }]}>
+                        {formatAnnouncementDate(a.createdAt)}
+                      </Text>
+                    </View>
+                  </View>
+                ))
+              ) : (
+                <View style={styles.noAnnouncements}>
+                  <Bell size={40} color={theme.muted} strokeWidth={1.5} />
+                  <Text style={[styles.noAnnouncementsText, { color: theme.muted }]}>
+                    {t('parentHome.noAnnouncements', 'No announcements yet')}
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
         </View>
       </Modal>
     </SafeAreaView>
@@ -388,264 +272,87 @@ export default function ParentHome() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   scrollContent: {
-    flexGrow: 1,
-    paddingBottom: 20,
-  },
-  // Header
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 20,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  appIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-  },
-  greetingText: {
-    fontSize: 24,
-    fontWeight: '700',
-    letterSpacing: -0.5,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    gap: 10,
   },
   bellButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
   bellBadge: {
     position: 'absolute',
     top: 6,
     right: 6,
-    width: 18,
+    minWidth: 18,
     height: 18,
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   bellBadgeText: {
-    color: '#FFF',
+    fontFamily: fonts.bold,
     fontSize: 10,
-    fontWeight: '700',
-  },
-  // Illustration
-  illustrationContainer: {
-    marginHorizontal: 20,
-    marginBottom: 24,
-    borderRadius: 16,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  illustrationImage: {
-    width: '100%',
-    height: 180,
-  },
-  // Section
-  section: {
-    paddingHorizontal: 20,
-    marginBottom: 24,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 14,
-    gap: 8,
+    color: '#FFFFFF',
   },
   sectionTitle: {
+    fontFamily: fonts.bold,
     fontSize: 17,
-    fontWeight: '700',
-    flex: 1,
+    marginTop: 8,
   },
-  countBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  countText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  // Children
-  loadingContainer: {
+  news: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 11 },
+  newsLabel: { fontFamily: fonts.semiBold, fontSize: 11 },
+  newsTitle: { fontFamily: fonts.bold, fontSize: 15, marginTop: 1 },
+  loadingState: {
     paddingVertical: 40,
     alignItems: 'center',
   },
-  childrenList: {
-    gap: 16,
-  },
-  childCard: {
+  card: {
     borderRadius: 20,
-    padding: 18,
-  },
-  childCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  cardRightSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  homeworkBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-    gap: 5,
-  },
-  homeworkBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
-  avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  avatarText: {
-    fontSize: 24,
-    fontWeight: '700',
-  },
-  childMainInfo: {
-    flex: 1,
-  },
-  childName: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  childAge: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  cardDivider: {
-    height: 1,
-    marginVertical: 16,
-  },
-  childCardBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  detailItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-    minWidth: '28%',
-  },
-  detailIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  detailLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginBottom: 2,
-    flexShrink: 1,
-  },
-  detailValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  emptyState: {
-    padding: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    gap: 12,
+    padding: 16,
   },
   emptyText: {
+    fontFamily: fonts.regular,
     fontSize: 14,
     textAlign: 'center',
   },
-  // Modal
-  modalContainer: {
-    flex: 1,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    borderBottomWidth: 1,
-  },
-  modalTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-  },
-  modalSubtitle: {
-    fontSize: 13,
-    marginTop: 2,
-  },
+  modalTitle: { fontFamily: fonts.bold, fontSize: 22 },
+  modalSubtitle: { fontFamily: fonts.regular, fontSize: 13, marginTop: 2 },
   closeButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalBody: {
+  announcementCard: { borderRadius: 20, padding: 16, marginBottom: 10 },
+  announcementTitle: { fontFamily: fonts.bold, fontSize: 16, marginBottom: 6 },
+  announcementBody: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, marginBottom: 10 },
+  announcementFooter: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  announcementDate: { fontFamily: fonts.regular, fontSize: 12 },
+  popupOverlay: {
     flex: 1,
+    backgroundColor: 'rgba(10,14,24,0.6)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  popupCard: {
+    borderRadius: 28,
     padding: 20,
+    maxHeight: '78%',
   },
-  announcementCard: {
-    padding: 16,
-    borderRadius: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-  },
-  announcementTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  announcementBody: {
-    fontSize: 14,
-    lineHeight: 22,
-    marginBottom: 12,
-  },
-  announcementFooter: {
+  popupHeader: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 6,
+    gap: 10,
   },
-  announcementDate: {
-    fontSize: 12,
-  },
-  noAnnouncements: {
-    alignItems: 'center',
-    paddingVertical: 60,
-  },
-  noAnnouncementsText: {
-    fontSize: 15,
-    marginTop: 16,
-  },
+  noAnnouncements: { alignItems: 'center', paddingVertical: 32, gap: 10 },
+  noAnnouncementsText: { fontFamily: fonts.regular, fontSize: 15 },
 });

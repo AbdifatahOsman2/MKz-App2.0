@@ -1,40 +1,45 @@
 import React, { useContext, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, ActivityIndicator, Alert, Modal, Platform, TextInput, RefreshControl, Vibration } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, ActivityIndicator, Alert, Modal, Platform, TextInput, RefreshControl, KeyboardAvoidingView,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { Settings, BookOpen, Users, GraduationCap, Bell, Shield, Plus, UserPlus, DollarSign, AlertCircle, X, ChevronLeft, ChevronRight, CheckCircle, Download, FileText, Search, Send, Trash2, Activity, Sparkles, Server, Database } from 'lucide-react-native';
+import { Settings, BookOpen, Users, GraduationCap, Bell, Plus, UserPlus, DollarSign, AlertCircle, X, ChevronLeft, ChevronRight, CheckCircle, Download, FileText, Search, Send, Trash2, Sparkles, Database } from 'lucide-react-native';
 import { collection, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { db, getFamilyPaidMarks, setFamilyPaidMark, createAnnouncement, getAllAnnouncements, deleteAnnouncement, getAllTeachers, getAllStudents, updateTeacherProfile, deleteTeacher } from '../services/firebase.js';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
-import { readCacheStale, writeCache } from '../utils/cacheUtils';
+import { readCacheSync, readCacheStale, writeCache } from '../utils/cacheUtils';
+import { ClassSizesCard } from '../components/DashboardCharts';
+import { withBehaviorScores } from '../services/behaviorScores';
+import { currentScore } from '../utils/behavior';
+import ClassAttendanceCard from '../components/ClassAttendanceCard';
+import InsightsModal from '../components/InsightsModal';
+import InsightRecords from '../components/InsightRecords';
+import { buildSnapshot } from '../utils/snapshot';
+import { getClassWeeks, withRosters } from '../utils/attendanceTrend';
 
-const ADMIN_STATS_CACHE_KEY = '@admin_stats_cache';
+const ADMIN_STATS_CACHE_KEY = '@admin_stats_cache_v7';
 const ADMIN_ANNOUNCEMENTS_CACHE_KEY = '@admin_announcements_cache';
 
 export default function AdminHome() {
   const { theme } = useTheme();
   const { user } = useContext(UserContext);
   const navigation = useNavigation();
-  const [stats, setStats] = useState({
-    students: 0,
-    teachers: 0,
-    classes: 0,
-    incidents: 0,
-  });
-  const [loading, setLoading] = useState(true);
+  const initialStats = readCacheSync(ADMIN_STATS_CACHE_KEY)?.data;
+  const [stats, setStats] = useState(
+    initialStats || {
+      students: 0,
+      teachers: 0,
+      classes: 0,
+      incidents: 0,
+    }
+  );
+  const [loading, setLoading] = useState(!initialStats);
 
   const [refreshing, setRefreshing] = useState(false);
-
-  // System Insights State
-  const [systemInsightsModalVisible, setSystemInsightsModalVisible] = useState(false);
-  const [isGeneratingInsights, setIsGeneratingInsights] = useState(false);
-  const [systemInsightsText, setSystemInsightsText] = useState('');
-  const [insightItems, setInsightItems] = useState([]);
-  const [dismissedInsights, setDismissedInsights] = useState([]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -61,33 +66,36 @@ export default function AdminHome() {
         }
       }
 
-      setLoading(prev => forceRefresh ? prev : true);
-
-      // Get students count
-      const studentsSnap = await getDocs(collection(db, 'students'));
-
-      // Get teachers count  
-      const teachersSnap = await getDocs(
-        query(collection(db, 'users'), where('type', '==', 'teacher'))
-      );
-
-      // Get classes count
-      const classesSnap = await getDocs(collection(db, 'classes'));
-
-      // Get this month's incidents
+      const startedAt = Date.now();
       const now = new Date();
       const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const incidentsSnap = await getDocs(
-        query(collection(db, 'behaviorIncidents'), where('month', '==', monthKey))
-      );
+
+      // Run all 4 overview queries in parallel (3-4x faster than sequential)
+      const [studentsSnap, teachersSnap, classesSnap, incidentsSnap] = await Promise.all([
+        getDocs(collection(db, 'students')),
+        getDocs(query(collection(db, 'users'), where('type', '==', 'teacher'))),
+        getDocs(collection(db, 'classes')),
+        getDocs(collection(db, 'behaviorIncidents')),
+      ]);
 
       // Create a set of valid student IDs to filter out orphaned incidents
       const validStudentIds = new Set();
       studentsSnap.docs.forEach(doc => validStudentIds.add(doc.id));
 
-      const validIncidentsCount = incidentsSnap.docs.filter(doc => validStudentIds.has(doc.data().studentId)).length;
+      const validIncidentsCount = incidentsSnap.docs.filter(doc => doc.data().month === monthKey && validStudentIds.has(doc.data().studentId)).length;
+
+      // Chart data, built from the same documents as the totals
+      const studentList = studentsSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(st => st.status !== 'inactive');
+      const classList = classesSnap.docs.map(d => ({ id: d.id, name: d.data().name, studentIds: d.data().students || [] }));
+      const classSizes = withRosters(classList.map((c, i) => ({ ...classesSnap.docs[i].data(), id: c.id })), studentList)
+        .map(c => ({ name: c.name || 'Unnamed class', enrolled: c.students.length, capacity: c.expectedStudents || c.capacity || 20 }))
+        .sort((a, b) => b.enrolled - a.enrolled);
 
       const newStats = {
+        classWeeks: getClassWeeks(classList, studentList),
+        classSizes,
         students: studentsSnap.size,
         teachers: teachersSnap.size,
         classes: classesSnap.size,
@@ -95,7 +103,7 @@ export default function AdminHome() {
       };
 
       setStats(newStats);
-      await writeCache(ADMIN_STATS_CACHE_KEY, newStats);
+      await writeCache(ADMIN_STATS_CACHE_KEY, newStats, startedAt);
     } catch (error) {
       console.error('Error loading stats:', error);
     } finally {
@@ -103,77 +111,18 @@ export default function AdminHome() {
     }
   };
 
-  const handleSystemInsights = () => {
-    navigation.navigate('AIInsights');
+  const [insightsVisible, setInsightsVisible] = useState(false);
+
+  const openRecord = (record) => {
+    setInsightsVisible(false);
+    if (record.students?.[0]?.id) navigation.navigate('StudentView', { studentId: record.students[0].id });
+    else if (record.classId) navigation.navigate('ClassView', { classId: record.classId });
   };
 
-  const generateAIInsights = async () => {
-    try {
-      setIsGeneratingInsights(true);
-      setDismissedInsights([]);
-
-      // Simulate API delay for "AI" work
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      // Calculate some derived stats for the insight
-      const studentTeacherRatio = stats.teachers > 0 ? (stats.students / stats.teachers).toFixed(1) : 0;
-      const classOccupancy = stats.classes > 0 ? (stats.students / stats.classes).toFixed(1) : 0;
-
-      const items = [
-        {
-          id: 'ratio',
-          type: 'info',
-          title: 'Teacher Ratio',
-          text: `${studentTeacherRatio} students per teacher across ${stats.classes} classes.`,
-        },
-        {
-          id: 'class_size',
-          type: 'info',
-          title: 'Class Size',
-          text: `Average ${classOccupancy} students per class.`,
-        },
-      ];
-
-      if (studentTeacherRatio > 15) {
-        items.push({
-          id: 'high_ratio',
-          type: 'warning',
-          title: 'High Student-Teacher Ratio',
-          text: 'Consider hiring more teachers to reduce class sizes.',
-        });
-      }
-
-      if (stats.incidents > 5) {
-        items.push({
-          id: 'incidents_high',
-          type: 'critical',
-          title: 'Rising Incidents',
-          text: `${stats.incidents} incidents reported this month. Review behavior policies.`,
-        });
-      } else {
-        items.push({
-          id: 'incidents_low',
-          type: 'info',
-          title: 'Discipline',
-          text: `${stats.incidents} incidents this month. Disciplinary records show a positive trend.`,
-        });
-      }
-
-      items.push({
-        id: 'schedule',
-        type: 'info',
-        title: 'Schedule Reminder',
-        text: 'Ensure all class schedules are updated for the upcoming term.',
-      });
-
-      setInsightItems(items);
-      setSystemInsightsText('generated');
-
-    } catch (error) {
-      Alert.alert("Error", "Failed to generate insights.");
-    } finally {
-      setIsGeneratingInsights(false);
-    }
+  const loadSchoolFigures = async () => {
+    const readAll = async (name) => (await getDocs(collection(db, name))).docs.map(d => ({ id: d.id, ...d.data() }));
+    const [students, classes] = await Promise.all([readAll('students'), readAll('classes')]);
+    return buildSnapshot(await withBehaviorScores(students), classes);
   };
 
   // Payment Tracking State
@@ -474,17 +423,6 @@ export default function AdminHome() {
   const [loadingBehavior, setLoadingBehavior] = useState(false);
   const [recentIncidents, setRecentIncidents] = useState([]);
 
-  // System Insights Modal State
-  const [insightsModalVisible, setInsightsModalVisible] = useState(false);
-  const [generatingInsights, setGeneratingInsights] = useState(false);
-  const [systemHealth, setSystemHealth] = useState({
-    serverStatus: 'Operational',
-    databaseLatency: '12ms',
-    lastBackup: '2 hours ago',
-    activeSessions: 24,
-    aiStatus: 'Ready'
-  });
-
   // Load Teachers
   const loadTeachers = async () => {
     try {
@@ -562,7 +500,7 @@ export default function AdminHome() {
   const loadBehaviorStats = async () => {
     try {
       setLoadingBehavior(true);
-      const allStudentsData = await getAllStudents();
+      const allStudentsData = await withBehaviorScores((await getAllStudents()).filter(st => st.status !== 'inactive'));
 
       let totalScore = 0;
       let excellent = 0;
@@ -572,9 +510,7 @@ export default function AdminHome() {
       const suspendedList = [];
 
       allStudentsData.forEach(student => {
-        // Calculate score (mock logic if not in DB yet, or use existing logic)
-        // Assuming default score is 100 if not present
-        const score = student.behaviorScore || 100;
+        const score = currentScore(student);
         totalScore += score;
 
         if (score >= 90) excellent++;
@@ -749,317 +685,228 @@ export default function AdminHome() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
         }
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
+        {/* Header — Alrahma Academy Design System (Board 22) */}
+        <View style={{ paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 60 }}>
             <Image
-              source={require('../../assets/icon.png')}
-              style={styles.appIcon}
+              source={require('../../assets/alrahma-logo.png')}
+              style={{ width: 56, height: 56 }}
               resizeMode="contain"
             />
-            <View>
-              <Text style={[styles.headerSubtitle, { color: theme.muted }]}>Admin Dashboard</Text>
-              <Text style={[styles.headerTitle, { color: theme.primary }]}>
-                {user?.name || 'Admin'}
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 24, color: theme.ink, letterSpacing: -0.5 }}>
+                Admin dashboard
+              </Text>
+              <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted, marginTop: 2 }}>
+                {user?.name || 'System administrator'}
               </Text>
             </View>
           </View>
         </View>
 
-        {/* Admin Badge */}
-        <View style={[styles.adminBadge, { backgroundColor: theme.secondaryGreen + '20' }]}>
-          <Shield size={18} color={theme.secondaryGreen} strokeWidth={2.5} />
-          <Text style={[styles.badgeText, { color: theme.secondaryGreen }]}>
-            Administrator Access
+        {/* School overview: each number is a button */}
+        <View style={{ paddingHorizontal: 18, marginBottom: 12 }}>
+          <View style={{ backgroundColor: theme.navy, borderRadius: 24, padding: 16 }}>
+            <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: '#F2C14E', marginBottom: 12 }}>
+              School overview
+            </Text>
+            {loading ? (
+              <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              </View>
+            ) : (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 }}>
+                {[
+                  ['Students', stats.students, Users, () => navigation.navigate('Students')],
+                  ['Teachers', stats.teachers, GraduationCap, handleTeachersCard],
+                  ['Classes', stats.classes, BookOpen, () => navigation.navigate('Classes')],
+                  ['Incidents', stats.incidents, AlertCircle, handleIncidentsCard],
+                ].map(([label, value, Icon, onPress]) => (
+                  <TouchableOpacity
+                    key={label}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${value} ${label}`}
+                    onPress={onPress}
+                    activeOpacity={0.8}
+                    style={styles.overviewTile}
+                  >
+                    <View style={styles.overviewRow}>
+                      <Icon size={18} color="#C9D3EA" strokeWidth={1.9} />
+                      <View style={styles.overviewGo}>
+                        <ChevronRight size={14} color="#1A1F33" strokeWidth={2.6} />
+                      </View>
+                    </View>
+                    <Text style={styles.overviewNumber}>{value}</Text>
+                    <Text style={styles.overviewLabel}>{label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+          </View>
+        </View>
+
+        <View style={{ paddingHorizontal: 18, gap: 12, marginBottom: 16 }}>
+          <ClassAttendanceCard classes={stats.classWeeks} cardBg={theme.card} />
+          <ClassSizesCard classes={stats.classSizes} cardBg={theme.card} />
+        </View>
+
+        {/* Create */}
+        <View style={{ paddingHorizontal: 18, marginBottom: 14 }}>
+          <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginBottom: 10 }}>
+            Create
           </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {[
+              ['Student', UserPlus, 'StudentForm', theme.navySoft, theme.navy],
+              ['Teacher', GraduationCap, 'TeacherForm', theme.goldSoft, theme.goldText],
+              ['Class', Plus, 'ClassForm', theme.greenSoft, theme.green],
+            ].map(([label, Icon, route, tint, color]) => (
+              <TouchableOpacity
+                key={label}
+                onPress={() => navigation.navigate(route)}
+                activeOpacity={0.8}
+                style={[styles.createTile, { backgroundColor: theme.card, borderColor: theme.border }]}
+              >
+                <View style={[styles.createIcon, { backgroundColor: tint }]}>
+                  <Icon size={20} color={color} strokeWidth={1.9} />
+                </View>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: theme.ink }}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
 
-        {/* Quick Stats */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.primary }]}>Overview</Text>
-          {loading ? (
-            <View style={styles.statsLoading}>
-              <ActivityIndicator size="small" color={theme.primary} />
-            </View>
-          ) : (
-            <View style={styles.statsGrid}>
-              <TouchableOpacity
-                style={[styles.statCard, { backgroundColor: theme.card }]}
-                onPress={() => navigation.navigate('Students')}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.statIcon, { backgroundColor: theme.secondaryGreen + '20' }]}>
-                  <Users size={20} color={theme.secondaryGreen} strokeWidth={2.5} />
-                </View>
-                <Text style={[styles.statValue, { color: theme.primary }]}>{stats.students}</Text>
-                <Text style={[styles.statLabel, { color: theme.muted }]}>Students</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.statCard, { backgroundColor: theme.card }]}
-                onPress={handleTeachersCard}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.statIcon, { backgroundColor: theme.info + '20' }]}>
-                  <GraduationCap size={20} color={theme.info} strokeWidth={2.5} />
-                </View>
-                <Text style={[styles.statValue, { color: theme.primary }]}>{stats.teachers}</Text>
-                <Text style={[styles.statLabel, { color: theme.muted }]}>Teachers</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.statCard, { backgroundColor: theme.card }]}
-                onPress={() => navigation.navigate('Classes')}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.statIcon, { backgroundColor: '#9C27B0' + '20' }]}>
-                  <BookOpen size={20} color="#9C27B0" strokeWidth={2.5} />
-                </View>
-                <Text style={[styles.statValue, { color: theme.primary }]}>{stats.classes}</Text>
-                <Text style={[styles.statLabel, { color: theme.muted }]}>Classes</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.statCard, { backgroundColor: theme.card }]}
-                onPress={handleIncidentsCard}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.statIcon, { backgroundColor: theme.warning + '20' }]}>
-                  <AlertCircle size={20} color={theme.warning} strokeWidth={2.5} />
-                </View>
-                <Text style={[styles.statValue, { color: theme.primary }]}>{stats.incidents}</Text>
-                <Text style={[styles.statLabel, { color: theme.muted }]}>Incidents</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-
-        {/* Quick Actions */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.primary }]}>Quick Actions</Text>
-          <View style={styles.actionsGrid}>
-            {/* Create Student */}
+        {/* Manage Section (Board 22 + Attendance for Admins!) */}
+        <View style={{ paddingHorizontal: 18, marginBottom: 16 }}>
+          <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginBottom: 10 }}>
+            Manage
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: theme.card }]}
-              onPress={() => navigation.navigate('StudentForm')}
-              activeOpacity={0.7}
+              onPress={() => navigation.navigate('ClassAttendance')}
+              activeOpacity={0.85}
+              style={{
+                width: '100%',
+                minHeight: 68,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: theme.navy,
+                backgroundColor: theme.navy,
+                padding: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
             >
-              <View style={[styles.actionIcon, { backgroundColor: theme.secondaryGreen + '20' }]}>
-                <UserPlus size={28} color={theme.secondaryGreen} strokeWidth={2} />
+              <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }}>
+                <CheckCircle size={20} color="#FFFFFF" strokeWidth={1.9} />
               </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>Create Student</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 14, color: '#FFFFFF' }}>Attendance</Text>
+                <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 12, color: '#C9D3EA' }}>
+                  Take or review attendance for any class
+                </Text>
+              </View>
+              <ChevronRight size={18} color="#FFFFFF" />
             </TouchableOpacity>
 
-            {/* Create Class */}
             <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: theme.card }]}
-              onPress={() => navigation.navigate('ClassForm')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.actionIcon, { backgroundColor: theme.info + '20' }]}>
-                <Plus size={28} color={theme.info} strokeWidth={2} />
-              </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>Create Class</Text>
-            </TouchableOpacity>
-
-            {/* Announcements */}
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: theme.card }]}
               onPress={handleAnnouncements}
-              activeOpacity={0.7}
+              activeOpacity={0.8}
+              style={{
+                width: '48.8%',
+                minHeight: 72,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.card,
+                padding: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 9,
+              }}
             >
-              <View style={[styles.actionIcon, { backgroundColor: '#FFA500' + '20' }]}>
-                <Bell size={28} color="#FFA500" strokeWidth={2} />
+              <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: theme.goldSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <Bell size={19} color={theme.goldText} strokeWidth={1.8} />
               </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>Announcements</Text>
-              {announcements.length > 0 && (
-                <Text style={[styles.actionSubtext, { color: '#FFA500' }]}>{announcements.length} Active</Text>
-              )}
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: theme.ink }} numberOfLines={1}>Announcements</Text>
+                {announcements.length > 0 ? (
+                  <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 11, color: theme.goldText }}>
+                    {announcements.length} active
+                  </Text>
+                ) : null}
+              </View>
             </TouchableOpacity>
 
-            {/* Payments */}
             <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: theme.card }]}
               onPress={handlePayments}
-              activeOpacity={0.7}
+              activeOpacity={0.8}
+              style={{
+                width: '48.8%',
+                minHeight: 72,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.card,
+                padding: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 9,
+              }}
             >
-              <View style={[styles.actionIcon, { backgroundColor: theme.secondaryGreen + '20' }]}>
-                <DollarSign size={28} color={theme.secondaryGreen} strokeWidth={2} />
+              <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: theme.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <DollarSign size={19} color={theme.green} strokeWidth={1.8} />
               </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>Payments</Text>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: theme.ink }}>Payments</Text>
             </TouchableOpacity>
 
-            {/* Create Teacher */}
             <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: theme.card }]}
-              onPress={() => navigation.navigate('TeacherForm')}
-              activeOpacity={0.7}
+              onPress={() => setInsightsVisible(true)}
+              activeOpacity={0.8}
+              style={{
+                width: '100%',
+                minHeight: 68,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.card,
+                padding: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 9,
+              }}
             >
-              <View style={[styles.actionIcon, { backgroundColor: theme.info + '20' }]}>
-                <GraduationCap size={28} color={theme.info} strokeWidth={2} />
+              <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: theme.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <Sparkles size={19} color={theme.green} strokeWidth={1.8} />
               </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>Create Teacher</Text>
-            </TouchableOpacity>
-
-            {/* System Insights */}
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: theme.card }]}
-              onPress={handleSystemInsights}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.actionIcon, { backgroundColor: '#8B5CF6' + '20' }]}>
-                <Sparkles size={28} color="#8B5CF6" strokeWidth={2} />
-              </View>
-              <Text style={[styles.actionLabel, { color: theme.primary }]}>AI Insights</Text>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: theme.ink }}>AI insights</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* System Insights Modal */}
-        <Modal
-          visible={systemInsightsModalVisible}
-          animationType="slide"
-          presentationStyle="pageSheet"
-          onRequestClose={() => setSystemInsightsModalVisible(false)}
+        <InsightsModal
+          visible={insightsVisible}
+          onClose={() => setInsightsVisible(false)}
+          load={loadSchoolFigures}
+          scope="school"
+          audience="administrator"
         >
-          <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
-            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-              <View>
-                <Text style={[styles.modalTitle, { color: theme.primary }]}>System Insights</Text>
-                <Text style={[styles.modalSubtitle, { color: theme.muted }]}>AI-Powered Analysis</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
-                onPress={() => setSystemInsightsModalVisible(false)}
-              >
-                <X size={24} color={theme.primary} />
-              </TouchableOpacity>
-            </View>
+          <InsightRecords onOpen={openRecord} />
+        </InsightsModal>
 
-            <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 40 }}>
-              {/* Stats Overview */}
-              <View style={styles.insightStatsRow}>
-                <View style={[styles.insightStatCard, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
-                  <Text style={[styles.insightStatValue, { color: theme.primary }]}>{stats.students}</Text>
-                  <Text style={[styles.insightStatLabel, { color: theme.muted }]}>Students</Text>
-                </View>
-                <View style={[styles.insightStatCard, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
-                  <Text style={[styles.insightStatValue, { color: theme.primary }]}>{stats.teachers}</Text>
-                  <Text style={[styles.insightStatLabel, { color: theme.muted }]}>Teachers</Text>
-                </View>
-                <View style={[styles.insightStatCard, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
-                  <Text style={[styles.insightStatValue, { color: theme.primary }]}>{stats.classes}</Text>
-                  <Text style={[styles.insightStatLabel, { color: theme.muted }]}>Classes</Text>
-                </View>
-              </View>
-
-              {/* AI Section */}
-              <View style={[styles.aiSection, { backgroundColor: theme.card }]}>
-                <View style={styles.aiHeader}>
-                  <View style={[styles.aiIcon, { backgroundColor: '#8B5CF6' + '20' }]}>
-                    <Activity size={24} color="#8B5CF6" />
-                  </View>
-                  <Text style={[styles.aiTitle, { color: theme.primary }]}>AI Analysis</Text>
-                </View>
-
-                {isGeneratingInsights ? (
-                  <View style={styles.aiLoadingContainer}>
-                    <ActivityIndicator size="large" color="#8B5CF6" />
-                    <Text style={[styles.aiLoadingText, { color: theme.muted }]}>Analyzing system data...</Text>
-                  </View>
-                ) : systemInsightsText ? (
-                  <View>
-                    {insightItems
-                      .filter(item => !dismissedInsights.includes(item.id))
-                      .map((item) => (
-                        <TouchableOpacity
-                          key={item.id}
-                          activeOpacity={0.8}
-                          onLongPress={() => {
-                            Vibration.vibrate(50);
-                            Alert.alert(
-                              'Dismiss Insight',
-                              `Remove "${item.title}" from the list?`,
-                              [
-                                { text: 'Cancel', style: 'cancel' },
-                                {
-                                  text: 'Remove',
-                                  style: 'destructive',
-                                  onPress: () => setDismissedInsights(prev => [...prev, item.id]),
-                                },
-                              ]
-                            );
-                          }}
-                          delayLongPress={400}
-                          style={[
-                            styles.insightItemCard,
-                            {
-                              backgroundColor: item.type === 'critical' ? theme.error + '10' :
-                                item.type === 'warning' ? theme.warning + '10' :
-                                  theme.info + '10',
-                              borderColor: item.type === 'critical' ? theme.error + '30' :
-                                item.type === 'warning' ? theme.warning + '30' :
-                                  theme.info + '30',
-                            }
-                          ]}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.insightItemTitle, {
-                              color: item.type === 'critical' ? theme.error :
-                                item.type === 'warning' ? theme.warning :
-                                  theme.info
-                            }]}>
-                              {item.type === 'critical' ? '🚨' : item.type === 'warning' ? '⚠️' : 'ℹ️'} {item.title}
-                            </Text>
-                            <Text style={[styles.insightItemText, { color: theme.primary }]}>
-                              {item.text}
-                            </Text>
-                          </View>
-                        </TouchableOpacity>
-                      ))}
-                    {insightItems.filter(item => !dismissedInsights.includes(item.id)).length === 0 && (
-                      <View style={{ alignItems: 'center', paddingVertical: 20 }}>
-                        <CheckCircle size={32} color={theme.success} />
-                        <Text style={[{ color: theme.muted, marginTop: 8, fontSize: 14 }]}>All insights reviewed</Text>
-                      </View>
-                    )}
-                    <TouchableOpacity
-                      style={[styles.regenerateButton, { borderColor: '#8B5CF6', marginTop: 16 }]}
-                      onPress={generateAIInsights}
-                    >
-                      <Text style={{ color: '#8B5CF6', fontWeight: '600' }}>Regenerate Analysis</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <View style={styles.aiEmptyState}>
-                    <Server size={48} color={theme.muted} style={{ opacity: 0.5, marginBottom: 16 }} />
-                    <Text style={[styles.aiEmptyText, { color: theme.muted }]}>
-                      Generate a comprehensive analysis of your school's performance using AI.
-                    </Text>
-                    <TouchableOpacity
-                      style={[styles.generateButton, { backgroundColor: '#8B5CF6' }]}
-                      onPress={generateAIInsights}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Activity size={20} color="#FFF" />
-                        <Text style={styles.generateButtonText}>Generate Insights</Text>
-                      </View>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
-            </ScrollView>
-          </View>
-        </Modal>
-
-        {/* Announcements Modal */}
+        {/* Announcements Centered Pop-up Modal */}
         <Modal
           visible={announcementModalVisible}
-          animationType="slide"
-          presentationStyle="pageSheet"
+          transparent
+          animationType="fade"
           onRequestClose={() => setAnnouncementModalVisible(false)}
         >
-          <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.popupOverlay}
+          >
+            <View style={[styles.popupCard, { backgroundColor: theme.background }]}>
             <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
               <View>
                 <Text style={[styles.modalTitle, { color: theme.primary }]}>Announcements</Text>
@@ -1073,23 +920,21 @@ export default function AdminHome() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
+            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {/* Create New Announcement Section */}
-              <View style={[styles.announcementFormSection, { borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: 24, marginBottom: 24 }]}>
-                <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 16, color: theme.primary }]}>New Announcement</Text>
-
-                <Text style={[styles.inputLabel, { color: theme.primary }]}>Title</Text>
+              <View style={[styles.announcementFormSection, { borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: 12, marginBottom: 12 }]}>
+                <Text style={[styles.compactLabel, { color: theme.primary }]}>Title</Text>
                 <TextInput
-                  style={[styles.input, { backgroundColor: theme.card, color: theme.primary, borderColor: theme.border }]}
+                  style={[styles.compactInput, { backgroundColor: theme.card, color: theme.primary, borderColor: theme.border }]}
                   placeholder="e.g. School Holiday Notice"
                   placeholderTextColor={theme.muted}
                   value={newAnnouncement.title}
                   onChangeText={(t) => setNewAnnouncement(prev => ({ ...prev, title: t }))}
                 />
 
-                <Text style={[styles.inputLabel, { color: theme.primary }]}>Message</Text>
+                <Text style={[styles.compactLabel, { color: theme.primary }]}>Message</Text>
                 <TextInput
-                  style={[styles.textArea, { backgroundColor: theme.card, color: theme.primary, borderColor: theme.border }]}
+                  style={[styles.compactInput, styles.compactMessage, { backgroundColor: theme.card, color: theme.primary, borderColor: theme.border }]}
                   placeholder="Type your message here..."
                   placeholderTextColor={theme.muted}
                   multiline
@@ -1098,30 +943,49 @@ export default function AdminHome() {
                   onChangeText={(t) => setNewAnnouncement(prev => ({ ...prev, message: t }))}
                 />
 
-                <Text style={[styles.inputLabel, { color: theme.primary }]}>Audience</Text>
-                <View style={styles.audienceSelector}>
-                  {['all', 'teachers', 'parents'].map((aud) => (
-                    <TouchableOpacity
-                      key={aud}
-                      style={[
-                        styles.audienceButton,
-                        newAnnouncement.audience === aud && { backgroundColor: theme.secondaryGreen },
-                        { borderColor: theme.border }
-                      ]}
-                      onPress={() => setNewAnnouncement(prev => ({ ...prev, audience: aud }))}
-                    >
-                      <Text style={[
-                        styles.audienceButtonText,
-                        { color: newAnnouncement.audience === aud ? '#FFF' : theme.muted }
-                      ]}>
-                        {aud.charAt(0).toUpperCase() + aud.slice(1)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 12, color: theme.ink, marginTop: 8, marginBottom: 4 }}>Send to</Text>
+                <View style={{ flexDirection: 'row', backgroundColor: '#EEF0F4', borderRadius: 999, padding: 3, marginBottom: 10 }}>
+                  {[
+                    { key: 'all', label: 'Everyone' },
+                    { key: 'teachers', label: 'Teachers' },
+                    { key: 'parents', label: 'Parents' },
+                  ].map((aud) => {
+                    const active = newAnnouncement.audience === aud.key;
+                    return (
+                      <TouchableOpacity
+                        key={aud.key}
+                        style={{
+                          flex: 1,
+                          height: 32,
+                          borderRadius: 999,
+                          backgroundColor: active ? theme.navy : 'transparent',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                        onPress={() => setNewAnnouncement(prev => ({ ...prev, audience: aud.key }))}
+                      >
+                        <Text style={{
+                          fontFamily: 'Figtree_700Bold',
+                          fontSize: 13,
+                          color: active ? '#FFFFFF' : '#3D4742',
+                        }}>
+                          {aud.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
 
                 <TouchableOpacity
-                  style={[styles.postButton, { backgroundColor: theme.secondaryGreen }]}
+                  style={{
+                    height: 42,
+                    borderRadius: 999,
+                    backgroundColor: theme.navy,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
                   onPress={handlePostAnnouncement}
                   disabled={loadingAnnouncements}
                 >
@@ -1129,8 +993,8 @@ export default function AdminHome() {
                     <ActivityIndicator color="#FFF" size="small" />
                   ) : (
                     <>
-                      <Send size={18} color="#FFF" style={{ marginRight: 8 }} />
-                      <Text style={styles.postButtonText}>Post Announcement</Text>
+                      <Send size={16} color="#FFF" />
+                      <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 14, color: '#FFFFFF' }}>Post announcement</Text>
                     </>
                   )}
                 </TouchableOpacity>
@@ -1138,7 +1002,7 @@ export default function AdminHome() {
 
               {/* Announcements History */}
               <View>
-                <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 16, color: theme.primary }]}>History</Text>
+                <Text style={[styles.sectionTitle, { fontSize: 14, marginBottom: 8, color: theme.primary }]}>History</Text>
 
                 {loadingAnnouncements && announcements.length === 0 ? (
                   <ActivityIndicator size="large" color={theme.secondaryGreen} />
@@ -1173,40 +1037,45 @@ export default function AdminHome() {
                   ))
                 )}
               </View>
-              <View style={{ height: 40 }} />
+              <View style={{ height: 16 }} />
             </ScrollView>
-          </View>
+            </View>
+          </KeyboardAvoidingView>
         </Modal>
 
 
         {/* Teachers List Modal */}
         <Modal
           visible={teachersModalVisible}
-          animationType="slide"
-          presentationStyle="pageSheet"
+          transparent
+          animationType="fade"
           onRequestClose={() => {
             setTeachersModalVisible(false);
             setSelectedTeacher(null);
           }}
         >
-          <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.popupOverlay}
+          >
+          <View style={[styles.popupCard, { backgroundColor: theme.background }]}>
             {selectedTeacher ? (
               <>
-                <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-                  <View>
-                    <Text style={[styles.modalTitle, { color: theme.primary }]}>Edit Teacher</Text>
-                    <Text style={[styles.modalSubtitle, { color: theme.muted }]}>Update profile information</Text>
-                  </View>
+                <View style={[styles.modalHeader, { borderBottomColor: theme.border, justifyContent: 'flex-start', gap: 12 }]}>
                   <TouchableOpacity
                     style={[styles.closeButton, { backgroundColor: theme.muted + '20' }]}
                     onPress={() => setSelectedTeacher(null)}
                   >
                     <ChevronLeft size={24} color={theme.primary} />
                   </TouchableOpacity>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.modalTitle, { color: theme.primary }]}>Edit Teacher</Text>
+                    <Text style={[styles.modalSubtitle, { color: theme.muted }]}>Update profile information</Text>
+                  </View>
                 </View>
 
                 <ScrollView style={styles.modalBody}>
-                  <View style={{ gap: 20 }}>
+                  <View style={{ gap: 6 }}>
                     <View>
                       <Text style={[styles.inputLabel, { color: theme.primary }]}>Full Name</Text>
                       <TextInput
@@ -1267,7 +1136,7 @@ export default function AdminHome() {
                       <Text style={styles.postButtonText}>Delete Teacher</Text>
                     </TouchableOpacity>
                   </View>
-                  <View style={{ height: 40 }} />
+                  <View style={{ height: 24 }} />
                 </ScrollView>
               </>
             ) : (
@@ -1308,14 +1177,14 @@ export default function AdminHome() {
                           onPress={() => handleEditTeacher(teacher)}
                         >
                           <View style={[styles.teacherAvatar, { backgroundColor: theme.info + '20' }]}>
-                            <Text style={{ fontSize: 18, fontWeight: '700', color: theme.info }}>
+                            <Text style={{ fontSize: 15, fontWeight: '700', color: theme.info }}>
                               {teacher.name ? teacher.name.charAt(0).toUpperCase() : 'T'}
                             </Text>
                           </View>
                           <View style={styles.teacherInfo}>
                             <Text style={[styles.teacherName, { color: theme.primary }]}>{teacher.name || 'Unknown Teacher'}</Text>
                             {teacher.email && (
-                              <Text style={[styles.teacherDetail, { color: theme.muted }]}>{teacher.email}</Text>
+                              <Text style={[styles.teacherDetail, { color: theme.muted }]} numberOfLines={1}>{teacher.email}</Text>
                             )}
                             {teacher.phone && (
                               <Text style={[styles.teacherDetail, { color: theme.muted }]}>{teacher.phone}</Text>
@@ -1327,12 +1196,13 @@ export default function AdminHome() {
                         </TouchableOpacity>
                       ))
                     )}
-                    <View style={{ height: 40 }} />
+                    <View style={{ height: 24 }} />
                   </ScrollView>
                 )}
               </>
             )}
           </View>
+          </KeyboardAvoidingView>
         </Modal>
 
 
@@ -1340,11 +1210,15 @@ export default function AdminHome() {
         {/* Behavior / Incidents Modal */}
         <Modal
           visible={behaviorModalVisible}
-          animationType="slide"
-          presentationStyle="pageSheet"
+          transparent
+          animationType="fade"
           onRequestClose={() => setBehaviorModalVisible(false)}
         >
-          <View style={[styles.modalContainer, { backgroundColor: theme.background }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.popupOverlay}
+          >
+          <View style={[styles.popupCard, { backgroundColor: theme.background }]}>
             <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
               <View>
                 <Text style={[styles.modalTitle, { color: theme.primary }]}>Behavior Management</Text>
@@ -1365,49 +1239,19 @@ export default function AdminHome() {
                 </View>
               ) : (
                 <>
-                  {/* Hero Score Card */}
-                  <View style={[styles.behaviorHero, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                    <Text style={[styles.behaviorHeroLabel, { color: theme.muted }]}>SCHOOL AVERAGE SCORE</Text>
-                    <View style={styles.behaviorScoreRow}>
-                      <Text style={[styles.behaviorScoreValue, {
-                        color: behaviorStats.averageScore >= 85 ? theme.success :
-                          behaviorStats.averageScore >= 70 ? theme.warning :
-                            theme.error
-                      }]}>
-                        {behaviorStats.averageScore}
-                      </Text>
-                      <Text style={[styles.behaviorScoreMax, { color: theme.muted }]}>/100</Text>
-                    </View>
-                    <Text style={[styles.behaviorStatusText, {
-                      color: behaviorStats.averageScore >= 85 ? theme.success :
-                        behaviorStats.averageScore >= 70 ? theme.warning :
-                          theme.error
-                    }]}>
-                      {behaviorStats.averageScore >= 85 ? 'Excellent Standing' :
-                        behaviorStats.averageScore >= 70 ? 'Good Standing' :
-                          'Needs Improvement'}
-                    </Text>
-                  </View>
-
-                  {/* Stats Grid */}
-                  <Text style={[styles.sectionHeading, { color: theme.muted }]}>STUDENT DISTRIBUTION</Text>
-                  <View style={styles.behaviorGrid}>
-                    <View style={[styles.behaviorGridItem, { backgroundColor: theme.success + '10', borderColor: theme.success + '30' }]}>
-                      <Text style={[styles.gridValue, { color: theme.success }]}>{behaviorStats.excellentCount}</Text>
-                      <Text style={[styles.gridLabel, { color: theme.muted }]}>Excellent</Text>
-                    </View>
-                    <View style={[styles.behaviorGridItem, { backgroundColor: theme.info + '10', borderColor: theme.info + '30' }]}>
-                      <Text style={[styles.gridValue, { color: theme.info }]}>{behaviorStats.goodCount}</Text>
-                      <Text style={[styles.gridLabel, { color: theme.muted }]}>Good</Text>
-                    </View>
-                    <View style={[styles.behaviorGridItem, { backgroundColor: theme.warning + '10', borderColor: theme.warning + '30' }]}>
-                      <Text style={[styles.gridValue, { color: theme.warning }]}>{behaviorStats.needsImprovementCount}</Text>
-                      <Text style={[styles.gridLabel, { color: theme.muted }]}>At Risk</Text>
-                    </View>
-                    <View style={[styles.behaviorGridItem, { backgroundColor: theme.error + '10', borderColor: theme.error + '30' }]}>
-                      <Text style={[styles.gridValue, { color: theme.error }]}>{behaviorStats.suspendedCount}</Text>
-                      <Text style={[styles.gridLabel, { color: theme.muted }]}>Suspended</Text>
-                    </View>
+                  <View style={[styles.summaryRow, { backgroundColor: theme.card }]}>
+                    {[
+                      [behaviorStats.averageScore, 'Average', theme.primary],
+                      [behaviorStats.excellentCount, 'Excellent', theme.success],
+                      [behaviorStats.goodCount, 'Good', theme.info],
+                      [behaviorStats.needsImprovementCount, 'At risk', theme.warning],
+                      [behaviorStats.suspendedCount, 'Suspended', theme.error],
+                    ].map(([value, label, color]) => (
+                      <View key={label} style={{ flex: 1, alignItems: 'center' }}>
+                        <Text style={[styles.summaryValue, { color }]}>{value}</Text>
+                        <Text style={[styles.summaryCaption, { color: theme.muted }]} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
+                      </View>
+                    ))}
                   </View>
 
                   {/* Suspended Students List */}
@@ -1435,17 +1279,15 @@ export default function AdminHome() {
                     </View>
                   ) : (
                     <View style={[styles.allClearSection, { backgroundColor: theme.success + '10', borderColor: theme.success + '20' }]}>
-                      <CheckCircle size={32} color={theme.success} />
                       <Text style={[styles.allClearTitle, { color: theme.success }]}>No Suspended Students</Text>
                       <Text style={[styles.allClearSubtitle, { color: theme.muted }]}>All students are in good standing</Text>
                     </View>
                   )}
 
                   {/* Recent Incidents */}
-                  <Text style={[styles.sectionHeading, { color: theme.muted, marginTop: 24 }]}>RECENT INCIDENTS</Text>
+                  <Text style={[styles.sectionHeading, { color: theme.muted, marginTop: 14 }]}>RECENT INCIDENTS</Text>
                   {recentIncidents.length === 0 ? (
                     <View style={[styles.allClearSection, { backgroundColor: theme.success + '10', borderColor: theme.success + '20' }]}>
-                      <CheckCircle size={32} color={theme.success} />
                       <Text style={[styles.allClearTitle, { color: theme.success }]}>No Recent Incidents</Text>
                       <Text style={[styles.allClearSubtitle, { color: theme.muted }]}>All students are behaving well</Text>
                     </View>
@@ -1494,9 +1336,10 @@ export default function AdminHome() {
                   )}
                 </>
               )}
-              <View style={{ height: 40 }} />
+              <View style={{ height: 24 }} />
             </ScrollView>
           </View>
+          </KeyboardAvoidingView>
         </Modal>
 
         {/* Bottom spacing */}
@@ -1507,6 +1350,37 @@ export default function AdminHome() {
 }
 
 const styles = StyleSheet.create({
+  overviewTile: {
+    width: '48.8%',
+    borderRadius: 16,
+    padding: 12,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+  },
+  overviewRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  overviewGo: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#F2C14E', alignItems: 'center', justifyContent: 'center' },
+  overviewNumber: { fontFamily: 'Figtree_700Bold', fontSize: 34, color: '#FFFFFF', letterSpacing: -0.8, marginTop: 4 },
+  overviewLabel: { fontFamily: 'Figtree_600SemiBold', fontSize: 13, color: '#C9D3EA' },
+  createTile: { flex: 1, borderRadius: 18, borderWidth: 1, paddingVertical: 14, alignItems: 'center', gap: 8 },
+  createIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  summaryRow: { flexDirection: 'row', borderRadius: 14, paddingVertical: 10, paddingHorizontal: 4, marginBottom: 12 },
+  summaryValue: { fontSize: 20, fontWeight: '700' },
+  summaryCaption: { fontSize: 11 },
+  popupOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    backgroundColor: 'rgba(10,14,24,0.6)',
+  },
+  popupCard: {
+    borderRadius: 24,
+    maxHeight: '68%',
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
+    overflow: 'hidden',
+  },
   container: {
     flex: 1,
   },
@@ -1633,30 +1507,29 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   // Modal Styles
-  modalContainer: {
-    flex: 1,
-  },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderBottomWidth: 1,
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '700',
   },
   modalSubtitle: {
-    fontSize: 13,
+    fontSize: 12,
   },
   closeButton: {
     padding: 8,
     borderRadius: 20,
   },
   modalBody: {
-    flex: 1,
-    padding: 20,
+    flexGrow: 0,
+    flexShrink: 1,
+    padding: 14,
   },
   periodCard: {
     borderRadius: 16,
@@ -1799,6 +1672,9 @@ const styles = StyleSheet.create({
   announcementFormSection: {
     marginBottom: 20,
   },
+  compactLabel: { fontSize: 12, fontWeight: '600', marginTop: 8, marginBottom: 4 },
+  compactInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14 },
+  compactMessage: { height: 64 },
   inputLabel: {
     fontSize: 14,
     fontWeight: '600',
@@ -1848,17 +1724,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   // Announcement List Styles
-  announcementCard: {
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
-  },
-  announcementHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
+  announcementCard: { padding: 11, borderRadius: 12, marginBottom: 8 },
+  announcementHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 },
   announcementTitleRow: {
     flex: 1,
     flexDirection: 'row',
@@ -1866,10 +1733,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
-  announcementTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  announcementTitle: { fontSize: 14, fontWeight: '700' },
   audienceBadge: {
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -1879,11 +1743,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
   },
-  announcementMessage: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 12,
-  },
+  announcementMessage: { fontSize: 13, lineHeight: 18, marginBottom: 6 },
   announcementDate: {
     fontSize: 11,
   },
@@ -1891,25 +1751,24 @@ const styles = StyleSheet.create({
   teacherCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
+    padding: 9,
     borderRadius: 12,
-    marginBottom: 10,
+    marginBottom: 7,
   },
   teacherAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: 10,
   },
   teacherInfo: {
     flex: 1,
   },
   teacherName: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '600',
-    marginBottom: 2,
   },
   teacherDetail: {
     fontSize: 12,
@@ -1924,64 +1783,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   // Behavior Modal Styles
-  behaviorHero: {
-    alignItems: 'center',
-    padding: 24,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginBottom: 24,
-  },
-  behaviorHeroLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 1,
-    marginBottom: 8,
-  },
-  behaviorScoreRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    marginBottom: 8,
-  },
-  behaviorScoreValue: {
-    fontSize: 48,
-    fontWeight: '800',
-  },
-  behaviorScoreMax: {
-    fontSize: 20,
-    marginLeft: 4,
-  },
-  behaviorStatusText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
   sectionHeading: {
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 12,
     letterSpacing: 0.5,
-  },
-  behaviorGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginBottom: 24,
-  },
-  behaviorGridItem: {
-    flex: 1,
-    minWidth: '45%',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  gridValue: {
-    fontSize: 24,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  gridLabel: {
-    fontSize: 12,
-    fontWeight: '500',
   },
   suspendedSection: {
     borderWidth: 1,
@@ -2021,8 +1827,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   allClearSection: {
-    padding: 24,
     alignItems: 'center',
+    padding: 12,
     borderRadius: 12,
     borderWidth: 1,
   },
@@ -2036,93 +1842,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   // System Insights Styles
-  insightStatsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 24,
-    gap: 12,
-  },
-  insightStatCard: {
-    flex: 1,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  insightStatValue: {
-    fontSize: 20,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  insightStatLabel: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  aiSection: {
-    padding: 20,
-    borderRadius: 16,
-    minHeight: 300,
-  },
-  aiHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
-    gap: 12,
-  },
-  aiIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  aiTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  aiLoadingContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 40,
-  },
-  aiLoadingText: {
-    marginTop: 16,
-    fontSize: 14,
-  },
   aiContent: {
     fontSize: 15,
     lineHeight: 24,
     marginBottom: 24,
-  },
-  aiEmptyState: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 20,
-  },
-  aiEmptyText: {
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 22,
-  },
-  generateButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 12,
-    shadowColor: "#8B5CF6",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  generateButtonText: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  regenerateButton: {
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
   },
   // Incident List Styles
   incidentCard: {
@@ -2161,25 +1884,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   // Insight Item Styles
-  insightItemCard: {
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-  },
   insightItemHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-  },
-  insightItemTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  insightItemText: {
-    fontSize: 13,
-    lineHeight: 20,
   },
   insightDismissButton: {
     width: 28,

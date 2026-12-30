@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useContext, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -13,36 +13,33 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { UserContext } from '../context/UserContext';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
+import { changedSince } from '../utils/dataChanges';
 import {
   ChevronLeft,
-  Users,
-  BookOpen,
   Calendar,
   Info,
   Share2,
   Copy,
   User,
   Clock,
-  Sunrise,
-  Sunset,
   AlertCircle,
-  CheckCircle,
-  TrendingUp,
   Edit2,
   Trash2,
   LogOut,
   RefreshCw,
   ChevronRight,
 } from 'lucide-react-native';
-import { doc, getDoc, collection, query, where, getDocs, updateDoc, deleteDoc, writeBatch, deleteField } from 'firebase/firestore';
-import { db, leaveSharedClass } from '../services/firebase.js';
+import { doc, getDoc, collection, query, where, getDocs, deleteField } from 'firebase/firestore';
+import { deleteDoc, updateDoc, writeBatch } from '../services/firestoreWrites';
+import { db, leaveSharedClass, getStudentsByClassId } from '../services/firebase.js';
+import { AttendanceWeekCard, StudentBehaviorCard } from '../components/DashboardCharts';
+import { withBehaviorScores } from '../services/behaviorScores';
+import { currentScore } from '../utils/behavior';
+import { getWeekDays } from '../utils/attendanceTrend';
+import { fonts } from '../theme';
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BottomSheetModal } from '../components/modals';
-import { PrimaryButton, SecondaryButton } from '../components/buttons';
-import { CustomInput } from '../components/form';
-import { KeyboardDoneButton } from '../components/KeyboardDoneButton';
 
 export default function ClassView() {
   const { theme } = useTheme();
@@ -53,22 +50,38 @@ export default function ClassView() {
 
   const [classData, setClassData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    description: '',
-    expectedStudents: '',
-    capacity: '',
-  });
-  const [saving, setSaving] = useState(false);
+  const [students, setStudents] = useState([]);
+  const [scored, setScored] = useState([]); // the same students with their behavior scores
+  const [teacherName, setTeacherName] = useState('');
 
-  useEffect(() => {
-    loadClassData();
-  }, [classId]);
+  // Reloads when you come back, but only if something was saved or 5 minutes passed
+  const loaded = useRef({ classId: null, at: 0 });
+  useFocusEffect(
+    useCallback(() => {
+      const last = loaded.current;
+      const sameClass = last.classId === classId;
+      if (sameClass && Date.now() - last.at < 5 * 60 * 1000 && !changedSince(last.at)) return;
+      loaded.current = { classId, at: Date.now() };
+      loadClassData(!sameClass);
+      // For the attendance and behavior charts
+      loadRoster();
+    }, [classId])
+  );
 
-  const loadClassData = async () => {
+  // Attendance shows as soon as the students arrive; it does not wait on behavior records
+  const loadRoster = async () => {
     try {
-      setLoading(true);
+      const roster = await getStudentsByClassId(classId);
+      setStudents(roster);
+      setScored(await withBehaviorScores(roster));
+    } catch (error) {
+      console.error('Error loading class students:', error);
+    }
+  };
+
+  const loadClassData = async (showSpinner = true) => {
+    try {
+      if (showSpinner) setLoading(true);
 
       // Get class document
       const classRef = doc(db, 'classes', classId);
@@ -77,6 +90,9 @@ export default function ClassView() {
       if (classSnap.exists()) {
         const data = { id: classSnap.id, ...classSnap.data() };
         setClassData(data);
+        // Show the teacher by name; the saved id means nothing to a person
+        const owner = data.teacherId ? await getDoc(doc(db, 'users', data.teacherId)).catch(() => null) : null;
+        setTeacherName(owner?.exists() ? owner.data().name || owner.data().email || '' : '');
       }
     } catch (error) {
       console.error('Error loading class:', error);
@@ -117,57 +133,7 @@ export default function ClassView() {
     }
   };
 
-  const handleOpenEditModal = () => {
-    setEditForm({
-      name: classData.name || '',
-      description: classData.description || '',
-      expectedStudents: classData.expectedStudents?.toString() || '',
-      capacity: classData.capacity?.toString() || '',
-    });
-    setEditModalVisible(true);
-  };
-
-  const handleSaveChanges = async () => {
-    // Validation
-    if (!editForm.name.trim()) {
-      Alert.alert('Error', 'Class name is required');
-      return;
-    }
-
-    const expectedStudents = parseInt(editForm.expectedStudents);
-    const capacity = parseInt(editForm.capacity);
-
-    if (isNaN(expectedStudents) || expectedStudents < 1) {
-      Alert.alert('Error', 'Please enter a valid number for expected students');
-      return;
-    }
-
-    if (isNaN(capacity) || capacity < 1) {
-      Alert.alert('Error', 'Please enter a valid number for capacity');
-      return;
-    }
-
-    try {
-      setSaving(true);
-
-      const classRef = doc(db, 'classes', classId);
-      await updateDoc(classRef, {
-        name: editForm.name.trim(),
-        description: editForm.description.trim(),
-        expectedStudents,
-        capacity,
-      });
-
-      await loadClassData();
-      setEditModalVisible(false);
-      Alert.alert('Success', 'Class updated successfully');
-    } catch (error) {
-      console.error('Error updating class:', error);
-      Alert.alert('Error', 'Failed to update class. Please try again.');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const handleEdit = () => navigation.navigate('ClassForm', { classData });
 
   const handleDeleteClass = () => {
     Alert.alert(
@@ -314,9 +280,13 @@ export default function ClassView() {
     );
   }
 
-  const enrolledCount = classData.students?.length || 0;
+  const enrolledCount = students.length || classData.students?.length || 0;
   const expectedStudents = classData.expectedStudents || classData.capacity || 20;
   const fillRate = Math.round((enrolledCount / expectedStudents) * 100);
+  const scores = scored
+    .map((st) => ({ name: st.name || `${st.firstName || ''} ${st.lastName || ''}`.trim(), score: currentScore(st) }))
+    .sort((a, b) => a.score - b.score);
+  const average = scores.length ? Math.round(scores.reduce((sum, st) => sum + st.score, 0) / scores.length) : 100;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -335,144 +305,78 @@ export default function ClassView() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Profile Card */}
-        <View style={[styles.profileCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-          <View style={styles.profileHeader}>
-            <View style={[styles.avatar, { backgroundColor: theme.info }]}>
-              <Users size={40} color={theme.white} />
-            </View>
-            <View style={styles.profileInfo}>
-              <View style={styles.nameRow}>
-                <Text style={[theme.typography.h1, { color: theme.primary, flex: 1 }]}>
-                  {classData.name}
-                </Text>
-                {user?.type === 'admin' && (
-                  <TouchableOpacity
-                    onPress={handleOpenEditModal}
-                    style={[
-                      styles.editButton,
-                      {
-                        backgroundColor: theme.primary + '08',
-                        borderWidth: 1,
-                        borderColor: theme.primary + '20',
-                      }
-                    ]}
-                    activeOpacity={0.6}
-                  >
-                    <Edit2 size={16} color={theme.primary} strokeWidth={2} />
-                  </TouchableOpacity>
-                )}
-              </View>
-              <View style={styles.profileMeta}>
-                <View style={[styles.badge, { backgroundColor: classData.status === 'active' ? theme.success + '20' : theme.error + '20' }]}>
-                  <Text style={[theme.typography.caption, {
-                    color: classData.status === 'active' ? theme.success : theme.error,
-                    fontWeight: '600',
-                    textTransform: 'capitalize'
-                  }]}>
-                    {classData.status || 'Active'}
-                  </Text>
-                </View>
-                {classData.schedule && (
-                  <View style={[styles.badge, { backgroundColor: theme.primary + '10' }]}>
-                    {classData.schedule.toLowerCase() === 'afternoon' ? (
-                      <Sunset size={12} color={theme.warning} />
-                    ) : (
-                      <Sunrise size={12} color={theme.info} />
-                    )}
-                    <Text style={[theme.typography.caption, { color: theme.primary, fontWeight: '600', marginLeft: 4, textTransform: 'capitalize' }]}>
-                      {classData.schedule}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </View>
+        {/* Everything about the class at a glance */}
+        <View style={[styles.summaryCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
+          <View style={styles.summaryHeader}>
+            <Text style={[styles.summaryName, { color: theme.ink }]}>{classData.name}</Text>
+            {user?.type === 'admin' && (
+              <TouchableOpacity
+                accessibilityLabel="Edit class"
+                onPress={handleEdit}
+                style={[styles.summaryIconButton, { backgroundColor: theme.background }]}
+                activeOpacity={0.7}
+              >
+                <Edit2 size={18} color={theme.ink} strokeWidth={2} />
+              </TouchableOpacity>
+            )}
           </View>
 
-          {/* Description */}
-          {classData.description && (
-            <View style={[styles.descriptionSection, { borderTopColor: theme.border }]}>
-              <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 8 }]}>
-                DESCRIPTION
-              </Text>
-              <Text style={[theme.typography.body, { color: theme.primary }]}>
-                {classData.description}
-              </Text>
-            </View>
-          )}
-
-          {/* Join Code Section */}
-          <View style={[styles.joinCodeSection, { borderTopColor: theme.border }]}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              JOIN CODE
+          <Text style={[styles.summaryMeta, { color: theme.muted }]}>
+            <Text style={{ color: classData.status === 'inactive' ? theme.error : theme.success, fontFamily: fonts.bold }}>
+              {classData.status === 'inactive' ? 'Inactive' : 'Active'}
             </Text>
-            <View style={[styles.joinCodeCard, { backgroundColor: theme.info + '10', borderColor: theme.info }]}>
-              <View style={styles.joinCodeContent}>
-                <BookOpen size={20} color={theme.info} />
-                <Text style={[styles.joinCodeText, { color: theme.info }]}>
-                  {classData.joinCode}
-                </Text>
-              </View>
-              <View style={styles.joinCodeActions}>
-                <TouchableOpacity
-                  style={[styles.iconButton, { backgroundColor: theme.info + '20' }]}
-                  onPress={handleCopyJoinCode}
-                  activeOpacity={0.7}
-                >
-                  <Copy size={18} color={theme.info} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.iconButton, { backgroundColor: theme.info + '20' }]}
-                  onPress={handleShareJoinCode}
-                  activeOpacity={0.7}
-                >
-                  <Share2 size={18} color={theme.info} />
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* Stats Section */}
-        <View style={styles.section}>
-          <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-            CLASS STATS
+            {classData.schedule ? ` · ${classData.schedule}` : ''}
           </Text>
+          {classData.description ? (
+            <Text style={[styles.summaryDescription, { color: theme.muted }]}>{classData.description}</Text>
+          ) : null}
 
-          <View style={styles.statsGrid}>
+          <View style={styles.summaryStats}>
             <TouchableOpacity
-              style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
-              onPress={() => navigation.navigate('MainTabs', {
-                screen: 'Students',
-                params: { filterClassId: classId }
-              })}
+              style={[styles.summaryStat, { backgroundColor: theme.navy }]}
+              onPress={() => navigation.navigate('MainTabs', { screen: 'Students', params: { filterClassId: classId } })}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.summaryNumber, { color: '#FFFFFF' }]}>{enrolledCount}</Text>
+              <View style={styles.summaryStatRow}>
+                <Text style={[styles.summaryLabel, { color: '#FFFFFF' }]}>Enrolled</Text>
+                <ChevronRight size={14} color="#F2C14E" />
+              </View>
+            </TouchableOpacity>
+            {[
+              [expectedStudents, 'Expected'],
+              [`${fillRate}%`, 'Fill rate'],
+            ].map(([number, label]) => (
+              <View key={label} style={[styles.summaryStat, { backgroundColor: theme.background }]}>
+                <Text style={[styles.summaryNumber, { color: theme.ink }]}>{number}</Text>
+                <Text style={[styles.summaryLabel, { color: theme.muted }]}>{label}</Text>
+              </View>
+            ))}
+          </View>
+
+          <View style={[styles.summaryCode, { backgroundColor: theme.background }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.summaryLabel, { color: theme.muted }]}>Join code</Text>
+              <Text style={[styles.summaryCodeText, { color: theme.ink }]}>{classData.joinCode}</Text>
+            </View>
+            <TouchableOpacity
+              accessibilityLabel="Copy join code"
+              style={[styles.summaryIconButton, { backgroundColor: theme.card }]}
+              onPress={handleCopyJoinCode}
               activeOpacity={0.7}
             >
-              <View style={[styles.statIcon, { backgroundColor: theme.success + '15' }]}>
-                <Users size={24} color={theme.success} />
-              </View>
-              <Text style={[styles.statNumber, { color: theme.success }]}>{enrolledCount}</Text>
-              <Text style={[styles.statLabel, { color: theme.muted }]}>Enrolled</Text>
+              <Copy size={18} color={theme.ink} />
             </TouchableOpacity>
-
-            <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={[styles.statIcon, { backgroundColor: theme.info + '15' }]}>
-                <CheckCircle size={24} color={theme.info} />
-              </View>
-              <Text style={[styles.statNumber, { color: theme.info }]}>{expectedStudents}</Text>
-              <Text style={[styles.statLabel, { color: theme.muted }]}>Expected</Text>
-            </View>
-
-            <View style={[styles.statCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <View style={[styles.statIcon, { backgroundColor: theme.warning + '15' }]}>
-                <TrendingUp size={24} color={theme.warning} />
-              </View>
-              <Text style={[styles.statNumber, { color: theme.warning }]}>{fillRate}%</Text>
-              <Text style={[styles.statLabel, { color: theme.muted }]}>Fill Rate</Text>
-            </View>
+            <TouchableOpacity
+              accessibilityLabel="Share join code"
+              style={[styles.summaryIconButton, { backgroundColor: theme.card }]}
+              onPress={handleShareJoinCode}
+              activeOpacity={0.7}
+            >
+              <Share2 size={18} color={theme.ink} />
+            </TouchableOpacity>
           </View>
         </View>
-
 
         {/* Account Information */}
         <View style={styles.section}>
@@ -498,18 +402,30 @@ export default function ClassView() {
                 </Text>
               </View>
             </View>
-            {classData.teacherId && (
+            {teacherName ? (
               <View style={[styles.infoRow, { marginTop: 12 }]}>
                 <User size={16} color={theme.muted} />
                 <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Teacher ID</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2, fontSize: 12 }]}>
-                    {classData.teacherId}
+                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Teacher</Text>
+                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
+                    {teacherName}
                   </Text>
                 </View>
               </View>
-            )}
+            ) : null}
           </View>
+        </View>
+
+        {/* Charts */}
+        <View style={{ gap: 12, marginBottom: 24 }}>
+          <AttendanceWeekCard week={getWeekDays(students)} cardBg={theme.card} />
+          <StudentBehaviorCard
+            scores={scores}
+            average={average}
+            suspended={scores.filter((st) => st.score < 50).length}
+            atRisk={scores.filter((st) => st.score >= 50 && st.score < 70).length}
+            cardBg={theme.card}
+          />
         </View>
 
         {/* Actions Section */}
@@ -574,74 +490,24 @@ export default function ClassView() {
         </View>
       </ScrollView>
 
-      {/* Edit Modal */}
-      <BottomSheetModal
-        visible={editModalVisible}
-        onClose={() => setEditModalVisible(false)}
-        title="Edit Class"
-      >
-        <View style={{ padding: 20 }}>
-          <CustomInput
-            label="Class Name"
-            value={editForm.name}
-            onChangeText={(text) => setEditForm({ ...editForm, name: text })}
-            placeholder="Enter class name"
-            required
-            inputAccessoryViewID="done_accessory"
-          />
-
-          <CustomInput
-            label="Description"
-            value={editForm.description}
-            onChangeText={(text) => setEditForm({ ...editForm, description: text })}
-            placeholder="Enter class description"
-            multiline
-            numberOfLines={3}
-            inputAccessoryViewID="done_accessory"
-          />
-
-          <CustomInput
-            label="Expected Students"
-            value={editForm.expectedStudents}
-            onChangeText={(text) => setEditForm({ ...editForm, expectedStudents: text })}
-            placeholder="Enter expected number of students"
-            keyboardType="number-pad"
-            required
-            inputAccessoryViewID="done_accessory"
-          />
-
-          <CustomInput
-            label="Capacity"
-            value={editForm.capacity}
-            onChangeText={(text) => setEditForm({ ...editForm, capacity: text })}
-            placeholder="Enter class capacity"
-            keyboardType="number-pad"
-            required
-            inputAccessoryViewID="done_accessory"
-          />
-
-          <View style={{ flexDirection: 'row', gap: 12, marginTop: 24 }}>
-            <SecondaryButton
-              label="Cancel"
-              onPress={() => setEditModalVisible(false)}
-              fullWidth
-            />
-            <PrimaryButton
-              label="Save Changes"
-              onPress={handleSaveChanges}
-              loading={saving}
-              fullWidth
-            />
-          </View>
-        </View>
-      </BottomSheetModal>
-
-      <KeyboardDoneButton />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  summaryCard: { borderRadius: 22, padding: 16, marginBottom: 24, gap: 10 },
+  summaryHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  summaryName: { flex: 1, fontFamily: fonts.bold, fontSize: 24, letterSpacing: -0.5 },
+  summaryMeta: { fontFamily: fonts.regular, fontSize: 13, textTransform: 'capitalize', marginTop: -6 },
+  summaryDescription: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
+  summaryStats: { flexDirection: 'row', gap: 8 },
+  summaryStat: { flex: 1, borderRadius: 16, padding: 12 },
+  summaryStatRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  summaryNumber: { fontFamily: fonts.bold, fontSize: 26, letterSpacing: -0.5 },
+  summaryLabel: { fontFamily: fonts.regular, fontSize: 13 },
+  summaryCode: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 16, padding: 12 },
+  summaryCodeText: { fontFamily: fonts.bold, fontSize: 22, letterSpacing: 3 },
+  summaryIconButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   container: {
     flex: 1,
   },
@@ -676,142 +542,7 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 40,
   },
-  profileCard: {
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 20,
-  },
-  profileHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 16,
-  },
-  profileInfo: {
-    flex: 1,
-  },
-  profileMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  descriptionSection: {
-    borderTopWidth: 1,
-    marginTop: 20,
-    paddingTop: 20,
-  },
-  joinCodeSection: {
-    borderTopWidth: 1,
-    marginTop: 20,
-    paddingTop: 20,
-  },
-  joinCodeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-  },
-  joinCodeContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  joinCodeText: {
-    fontSize: 24,
-    fontWeight: '700',
-    letterSpacing: 2,
-  },
-  joinCodeActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   section: {
-    marginBottom: 24,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  statCard: {
-    flex: 1,
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-  },
-  statIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  statNumber: {
-    fontSize: 24,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  studentCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-  },
-  studentAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  studentInfo: {
-    flex: 1,
-  },
-  studentMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  emptyState: {
-    borderRadius: 16,
-    padding: 40,
-    alignItems: 'center',
     marginBottom: 24,
   },
   infoCard: {
@@ -821,18 +552,6 @@ const styles = StyleSheet.create({
   infoRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  editButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   deleteButton: {
     marginTop: 8,

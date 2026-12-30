@@ -23,7 +23,7 @@ export const FAB = ({
             style={[
                 styles.fab,
                 {
-                    backgroundColor: theme.secondaryGreen,
+                    backgroundColor: theme.navy,
                     ...positionStyles[position],
                 },
                 style,

@@ -1,269 +1,101 @@
-import React, { useState, useRef, useEffect } from 'react';
-import {
-    View,
-    Text,
-    StyleSheet,
-    FlatList,
-    Dimensions,
-    Image,
-    TouchableOpacity,
-    Animated,
-    StatusBar,
-} from 'react-native';
-import * as Haptics from 'expo-haptics';
+import React from 'react';
+import { View, Text, StyleSheet, Image, TouchableOpacity } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useTheme } from '../context/ThemeContext';
-import { ArrowRight, Check } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+import { StatusBar } from 'expo-status-bar';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fonts, colors } from '../theme';
 
-const { width, height } = Dimensions.get('window');
-
-const SLIDE_IMAGES = [
-    require('../../assets/onboardingImages/WelcomeScreen.png'),
-    require('../../assets/onboardingImages/TrackAndImprove.png'),
-    require('../../assets/onboardingImages/StayConnected.png'),
-    require('../../assets/onboardingImages/GetStarted.png'),
-];
-
-const Slide = ({ item, theme }) => {
-    return (
-        <View style={[styles.slide, { backgroundColor: theme.background }]}>
-            <View style={styles.imageContainer}>
-                <Image
-                    source={item.image}
-                    style={styles.image}
-                    resizeMode="contain"
-                />
-            </View>
-            <View style={styles.contentContainer}>
-                <Text style={[styles.title, { color: theme.primary }]}>
-                    {item.title}
-                </Text>
-                <Text style={[styles.subtitle, { color: theme.secondaryGreen }]}>
-                    {item.subtitle}
-                </Text>
-                <Text style={[styles.description, { color: theme.muted }]}>
-                    {item.description}
-                </Text>
-            </View>
-        </View>
-    );
-};
+const ALRAHMA_LOGO = require('../../assets/alrahma-logo.png');
 
 export default function OnboardingScreen() {
-    const { theme } = useTheme();
-    const navigation = useNavigation();
-    const { t } = useTranslation();
-    const [currentIndex, setCurrentIndex] = useState(0);
-    const scrollX = useRef(new Animated.Value(0)).current;
-    const flatListRef = useRef(null);
+  const navigation = useNavigation();
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
 
-    const SLIDES = [
-        { id: '1', title: t('onboarding.slide1Title'), subtitle: t('onboarding.slide1Subtitle'), description: t('onboarding.slide1Desc'), image: SLIDE_IMAGES[0] },
-        { id: '2', title: t('onboarding.slide2Title'), subtitle: t('onboarding.slide2Subtitle'), description: t('onboarding.slide2Desc'), image: SLIDE_IMAGES[1] },
-        { id: '3', title: t('onboarding.slide3Title'), subtitle: t('onboarding.slide3Subtitle'), description: t('onboarding.slide3Desc'), image: SLIDE_IMAGES[2] },
-        { id: '4', title: t('onboarding.slide4Title'), subtitle: t('onboarding.slide4Subtitle'), description: t('onboarding.slide4Desc'), image: SLIDE_IMAGES[3] },
-    ];
+  const handleGetStarted = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await AsyncStorage.setItem('@has_seen_onboarding', 'true');
+    } catch (err) {
+      console.error('Error saving onboarding status:', err);
+    }
+    navigation.replace('ParentLogin');
+  };
 
-    const viewableItemsChanged = useRef(({ viewableItems }) => {
-        if (viewableItems && viewableItems.length > 0) {
-            setCurrentIndex(viewableItems[0].index);
-        }
-    }).current;
-
-    const viewConfig = useRef({ viewAreaCoveragePercentThreshold: 50 }).current;
-
-    const scrollToNext = async () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        if (currentIndex < SLIDES.length - 1) {
-            flatListRef.current.scrollToIndex({ index: currentIndex + 1 });
-        } else {
-            await finishOnboarding();
-        }
-    };
-
-    const finishOnboarding = async () => {
-        try {
-            await AsyncStorage.setItem('@has_seen_onboarding', 'true');
-            navigation.replace('ParentLogin');
-        } catch (err) {
-            console.error('Error saving onboarding status:', err);
-        }
-    };
-
-    return (
-        <View style={[styles.container, { backgroundColor: theme.background }]}>
-            <StatusBar barStyle={theme.mode === 'dark' ? 'light-content' : 'dark-content'} />
-
-            <View style={{ flex: 3 }}>
-                <FlatList
-                    data={SLIDES}
-                    renderItem={({ item }) => <Slide item={item} theme={theme} />}
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    pagingEnabled
-                    bounces={false}
-                    keyExtractor={(item) => item.id}
-                    onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
-                        useNativeDriver: false,
-                    })}
-                    scrollEventThrottle={32}
-                    onViewableItemsChanged={viewableItemsChanged}
-                    viewabilityConfig={viewConfig}
-                    ref={flatListRef}
-                />
-            </View>
-
-            <View style={styles.footer}>
-                {/* Paginator */}
-                <View style={styles.paginatorContainer}>
-                    {SLIDES.map((_, i) => {
-                        const inputRange = [(i - 1) * width, i * width, (i + 1) * width];
-
-                        const dotWidth = scrollX.interpolate({
-                            inputRange,
-                            outputRange: [10, 20, 10],
-                            extrapolate: 'clamp',
-                        });
-
-                        const opacity = scrollX.interpolate({
-                            inputRange,
-                            outputRange: [0.3, 1, 0.3],
-                            extrapolate: 'clamp',
-                        });
-
-                        return (
-                            <Animated.View
-                                key={i.toString()}
-                                style={[
-                                    styles.dot,
-                                    {
-                                        width: dotWidth,
-                                        opacity,
-                                        backgroundColor: theme.secondaryGreen
-                                    },
-                                ]}
-                            />
-                        );
-                    })}
-                </View>
-
-                {/* Button */}
-                <TouchableOpacity
-                    style={[
-                        styles.button,
-                        {
-                            backgroundColor: theme.primary,
-                            width: currentIndex === SLIDES.length - 1 ? 160 : 60,
-                        }
-                    ]}
-                    onPress={scrollToNext}
-                    activeOpacity={0.8}
-                >
-                    {currentIndex === SLIDES.length - 1 ? (
-                        <Text style={[styles.buttonText, { color: theme.white }]}>{t('onboarding.getStarted')}</Text>
-                    ) : (
-                        <ArrowRight size={24} color={theme.white} />
-                    )}
-                </TouchableOpacity>
-            </View>
-        </View>
-    );
+  return (
+    <View
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+        },
+      ]}
+    >
+      <StatusBar style="dark" />
+      <Image source={ALRAHMA_LOGO} style={styles.logo} resizeMode="contain" />
+      <Text style={styles.title}>{t('onboarding.brandTitle', 'Alrahma Academy')}</Text>
+      <Text style={styles.subtitle}>
+        {t('onboarding.brandSubtitle', 'Quran and Arabic classes')}
+      </Text>
+      <TouchableOpacity
+        style={styles.button}
+        onPress={handleGetStarted}
+        activeOpacity={0.85}
+      >
+        <Text style={styles.buttonText}>{t('onboarding.getStarted', 'Get started')}</Text>
+      </TouchableOpacity>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    slide: {
-        width,
-        alignItems: 'center',
-        padding: 20,
-    },
-    imageContainer: {
-        flex: 0.6,
-        justifyContent: 'center',
-        width: '100%',
-        paddingTop: 40,
-    },
-    image: {
-        width: '100%',
-        height: '100%', // Adjust based on image aspect ratio
-    },
-    contentContainer: {
-        flex: 0.4,
-        alignItems: 'center',
-        justifyContent: 'flex-start',
-        paddingTop: 20,
-    },
-    title: {
-        fontSize: 28,
-        fontFamily: 'IBMPlexSerif_700Bold',
-        fontWeight: '800', // Fallback
-        textAlign: 'center',
-        marginBottom: 10,
-        lineHeight: 34,
-    },
-    subtitle: {
-        fontSize: 16,
-        fontFamily: 'IBMPlexSans_600SemiBold',
-        fontWeight: '600',
-        textAlign: 'center',
-        marginBottom: 16,
-        textTransform: 'uppercase',
-        letterSpacing: 1.2,
-    },
-    description: {
-        fontSize: 16,
-        fontFamily: 'IBMPlexSans_400Regular',
-        fontWeight: '400',
-        textAlign: 'center',
-        paddingHorizontal: 10,
-        lineHeight: 24,
-        maxWidth: '90%',
-    },
-    footer: {
-        flex: 1,
-        paddingHorizontal: 20,
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        width: '100%',
-        flexDirection: 'row',
-        paddingBottom: 40,
-    },
-    paginatorContainer: {
-        flexDirection: 'row',
-        height: 64,
-    },
-    dot: {
-        height: 10,
-        borderRadius: 5,
-        marginHorizontal: 8,
-    },
-    button: {
-        width: 60, // Circular for next, wide for Get Started? Or keep consistent?
-        // Let's make it circular for arrows, pill for text?
-        // Simpler: Keep circular button for arrows, pill for Get Started
-        height: 60,
-        borderRadius: 30,
-        justifyContent: 'center',
-        alignItems: 'center',
-        // ...theme.shadows.md logic manually:
-        shadowColor: "#000",
-        shadowOffset: {
-            width: 0,
-            height: 4,
-        },
-        shadowOpacity: 0.30,
-        shadowRadius: 4.65,
-        elevation: 8,
-    },
-    buttonText: {
-        paddingHorizontal: 20,
-        fontWeight: '700',
-        fontSize: 16,
-    },
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+    justifyContent: 'center',
+    alignItems: 'stretch',
+    paddingHorizontal: 32,
+    gap: 16,
+  },
+  logo: {
+    height: 240,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  title: {
+    fontFamily: fonts.bold,
+    fontSize: 28,
+    color: colors.inkDeep,
+    textAlign: 'center',
+    letterSpacing: -0.5,
+  },
+  subtitle: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.mutedSlate,
+    textAlign: 'center',
+  },
+  button: {
+    minHeight: 52,
+    borderRadius: 999,
+    backgroundColor: colors.navy,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    marginTop: 4,
+    shadowColor: colors.navy,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.22,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  buttonText: {
+    fontFamily: fonts.bold,
+    fontSize: 15,
+    color: '#FFFFFF',
+  },
 });

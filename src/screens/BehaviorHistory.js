@@ -40,19 +40,19 @@ export default function BehaviorHistory() {
 
   const loadData = async () => {
     try {
-      setLoading(true);
+      if (!student) setLoading(true);
 
-      // Load student data
-      const studentData = await getStudentById(studentId);
-      setStudent(studentData);
-
-      // Load behavior incidents
       const q = query(
         collection(db, 'behaviorIncidents'),
         where('studentId', '==', studentId)
       );
 
-      const snapshot = await getDocs(q);
+      const [studentData, snapshot] = await Promise.all([
+        getStudentById(studentId),
+        getDocs(q),
+      ]);
+      setStudent(studentData);
+
       const incidentsList = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()

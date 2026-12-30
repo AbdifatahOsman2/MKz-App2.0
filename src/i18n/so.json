@@ -29,6 +29,8 @@
         "welcomeBack": "Ku soo dhawoow,"
     },
     "onboarding": {
+        "brandTitle": "Alrahma Academy",
+        "brandSubtitle": "Fasallada Quraanka iyo Carabiga",
         "slide1Title": "Ku soo dhawoow\nAlrahma Academy",
         "slide1Subtitle": "Isku xirka Waalidiinta, Macallimiinta & Ardayda",
         "slide1Desc": "Goob isku mid ah oo lagu raaco horumarka, imaanshaha, iyo waxbarashada Islaamka.",
@@ -55,11 +57,18 @@
         "areYouStaff": "Ma shaqaale baad tahay?",
         "staffLoginLink": "Gelitaanka Shaqaalaha",
         "staffLogin": "Gelitaanka Shaqaalaha",
-        "staffLoginSubtitle": "Geli si aad u gasho bogga",
-        "emailAddress": "Emailka",
+        "staffLoginSubtitle": "Geli si aad u maamusho fasalladaada iyo ardaydaada",
+        "emailAddress": "Email",
         "password": "Furaha Sirta",
-        "enterPassword": "Geli furaha sirta",
+        "enterPassword": "Furahaaga sirta",
         "signIn": "Geli",
+        "forgotPassword": "Ma illowday furaha?",
+        "forgotPasswordTitle": "Furaha illowday",
+        "forgotPasswordSubtitle": "Geli emailkaaga shaqaalaha, waxaan kuu soo diri doonnaa xiriiriye dib-u-dejin ah",
+        "sendResetLink": "Dir xiriiriyaha",
+        "resetLinkSent": "Email dib-u-dejin ah waa la diray. Hubi sanduuqaaga.",
+        "enterEmail": "Fadlan geli emailkaaga",
+        "backToStaffLogin": "Ku noqo gelitaanka shaqaalaha",
         "enterEmailPassword": "Fadlan geli emailka iyo furaha",
         "noAccount": "Akoon lama helin emailkan",
         "wrongPassword": "Furaha waa khalad",
@@ -69,7 +78,7 @@
         "tooManyAttempts": "Isku dayasho badan. Fadlan mar kale isku day",
         "invalidCredentials": "Macluumaad aan sax ahayn. Hubi emailka iyo furaha",
         "areYouParent": "Ma waalid baad tahay?",
-        "useFamilyCode": "Isticmaal Koodhka Qoyska"
+        "useFamilyCode": "Gelitaanka Waalidka"
     },
     "parentHome": {
         "yourChildren": "Carruurtiina",

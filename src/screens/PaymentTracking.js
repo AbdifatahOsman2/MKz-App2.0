@@ -55,11 +55,29 @@ export default function PaymentTracking() {
     const [loading, setLoading] = useState(true);
     const [flashingFamily, setFlashingFamily] = useState(null);
 
-    // Load students
+    // Load students and current period marks in parallel
     useFocusEffect(
         React.useCallback(() => {
-            loadStudents();
-        }, [])
+            (async () => {
+                try {
+                    if (allStudents.length === 0) setLoading(true);
+                    const [students, marks] = await Promise.all([
+                        getAllStudents(),
+                        getFamilyPaidMarks(paymentPeriod),
+                    ]);
+                    setAllStudents(students);
+                    const marksMap = {};
+                    marks.forEach(m => {
+                        if (m.paid) marksMap[m.familyCode] = true;
+                    });
+                    setPeriodMarks(marksMap);
+                } catch (error) {
+                    console.error('Error loading payment data:', error);
+                } finally {
+                    setLoading(false);
+                }
+            })();
+        }, [paymentPeriod])
     );
 
     // Load period marks when period changes

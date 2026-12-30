@@ -5,11 +5,7 @@
 
 import { collection, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { db } from './firebase.js';
-import Constants from 'expo-constants';
-
-// Gemini API configuration
-const GEMINI_API_KEY = Constants.expoConfig?.extra?.geminiApiKey || '';
-const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+import { lessonStatus } from '../utils/lessonText';
 
 /**
  * Severity levels for insights
@@ -269,7 +265,7 @@ function findStuckStudents(students) {
 
         // Sort lessons by date (newest first)
         const sortedLessons = [...lessons]
-            .filter(l => l.type === 'Quran' && l.surahNumber && l.toAyah)
+            .filter(l => l.type === 'Quran' && l.content?.surahNumber && l.content?.toAyah && lessonStatus(l) !== 'homework')
             .sort((a, b) => {
                 const dateA = a.date?.toDate?.() || new Date(a.date || 0);
                 const dateB = b.date?.toDate?.() || new Date(b.date || 0);
@@ -282,17 +278,17 @@ function findStuckStudents(students) {
         const recent = sortedLessons.slice(0, 3);
         const firstLesson = recent[0];
         const allSame = recent.every(
-            l => l.surahNumber === firstLesson.surahNumber &&
-                l.fromAyah === firstLesson.fromAyah &&
-                l.toAyah === firstLesson.toAyah
+            l => l.content.surahNumber === firstLesson.content.surahNumber &&
+                l.content.fromAyah === firstLesson.content.fromAyah &&
+                l.content.toAyah === firstLesson.content.toAyah
         );
 
         if (allSame) {
             insights.push({
                 category: CATEGORIES.STUCK_STUDENTS,
                 severity: SEVERITY.CRITICAL,
-                title: `${student.firstName || 'Student'} stuck on Surah ${firstLesson.surahNumber}`,
-                description: `Same ayah range (${firstLesson.fromAyah}-${firstLesson.toAyah}) for 3+ lessons`,
+                title: `${student.firstName || 'Student'} stuck on ${firstLesson.content.surah}`,
+                description: `Same ayah range (${firstLesson.content.fromAyah}-${firstLesson.content.toAyah}) for 3+ lessons`,
                 students: [{
                     id: student.id,
                     name: `${student.firstName || ''} ${student.lastName || ''}`.trim(),
@@ -372,17 +368,15 @@ function findDecliningPerformance(students) {
         });
 
         // Check last 3 lessons
-        const recent = sorted.slice(0, 3);
-        const allNotPassed = recent.every(l =>
-            l.status === 'not passed' || l.status === 'notPassed' || l.memorization === 'not passed'
-        );
+        const recent = sorted.filter(l => lessonStatus(l) !== 'homework').slice(0, 3);
+        const allNotPassed = recent.length === 3 && recent.every(l => lessonStatus(l) === 'needsHelp');
 
         if (allNotPassed) {
             insights.push({
                 category: CATEGORIES.DECLINING_PERFORMANCE,
                 severity: SEVERITY.WARNING,
                 title: `${student.firstName || 'Student'} ${student.lastName || ''} - Declining`,
-                description: 'Last 3 lessons were not passed',
+                description: 'Last 3 lessons needed help',
                 students: [{
                     id: student.id,
                     name: `${student.firstName || ''} ${student.lastName || ''}`.trim(),
@@ -497,60 +491,4 @@ export function groupInsightsBySeverity(insights) {
         warning: insights.filter(i => i.severity === SEVERITY.WARNING),
         info: insights.filter(i => i.severity === SEVERITY.INFO),
     };
-}
-
-/**
- * Generate AI summary using Gemini
- */
-export async function generateAISummary(insights) {
-    if (!GEMINI_API_KEY) {
-        return 'AI summary unavailable - API key not configured.';
-    }
-
-    const grouped = groupInsightsBySeverity(insights);
-
-    const prompt = `You are an assistant for an Islamic school management app called Alrahma Academy. 
-Analyze these data quality and student progress insights and provide a brief, actionable summary (2-3 sentences max).
-Be professional, concise, and prioritize the most important issues.
-
-Data:
-- Critical issues: ${grouped.critical.length} (includes: duplicates, stuck students, chronic absences)
-- Warnings: ${grouped.warning.length} (includes: inactive students, overdue homework, declining performance)
-- Info: ${grouped.info.length} (includes: missing fields)
-- Total students affected: ${new Set(insights.flatMap(i => i.students?.map(s => s.id) || [])).size}
-
-Top issues:
-${insights.slice(0, 5).map(i => `- ${i.title}: ${i.description}`).join('\n')}
-
-Provide a brief summary focusing on what the admin should prioritize:`;
-
-    try {
-        const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                contents: [{
-                    parts: [{ text: prompt }]
-                }],
-                generationConfig: {
-                    temperature: 0.7,
-                    maxOutputTokens: 200,
-                }
-            }),
-        });
-
-        if (!response.ok) {
-            throw new Error(`API error: ${response.status}`);
-        }
-
-        const data = await response.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-        return text || 'Unable to generate summary.';
-    } catch (error) {
-        console.error('Error generating AI summary:', error);
-        return 'AI summary unavailable. Check your connection and try again.';
-    }
 }

@@ -31,6 +31,7 @@ import {
 import { getStudentById, updateSpecificLesson, deleteStudentLesson } from '../services/firebase.js';
 import { Timestamp } from 'firebase/firestore';
 import { formatLessonForDisplay } from '../utils/quranData';
+import { formatDay } from '../utils/lessonText';
 
 export default function AllLessons() {
   const { theme } = useTheme();
@@ -381,7 +382,7 @@ export default function AllLessons() {
 
         {lesson.homework?.dueDate && (
           <Text style={[styles.homeworkDue, { color: theme.muted }]}>
-            Due: {lesson.homework.dueDate}
+            Due: {formatDay(lesson.homework.dueDate) || String(lesson.homework.dueDate)}
           </Text>
         )}
 

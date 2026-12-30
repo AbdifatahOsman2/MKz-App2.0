@@ -36,6 +36,7 @@ if (Platform.OS === 'web') {
   const AsyncStorage = require('@react-native-async-storage/async-storage').default;
   storage = AsyncStorage;
 }
+import { clearAllCaches } from '../utils/cacheUtils';
 
 export const UserContext = createContext();
 
@@ -132,6 +133,7 @@ export const UserProvider = ({ children }) => {
             }
           } else {
             // User is signed out
+            await clearAllCaches();
             setUser(null);
             await storage.removeItem(USER_STORAGE_KEY);
           }
@@ -157,13 +159,8 @@ export const UserProvider = ({ children }) => {
     try {
       await signOut(auth);
 
-      // Clear student cache to prevent cross-user data contamination
-      const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
-      const keys = await AsyncStorage.getAllKeys();
-      const cacheKeys = keys.filter(key => key.startsWith('@students_cache'));
-      if (cacheKeys.length > 0) {
-        await AsyncStorage.multiRemove(cacheKeys);
-      }
+      // Clear saved copies so the next user never sees this one's data
+      await clearAllCaches();
 
       setUser(null);
       await storage.removeItem(USER_STORAGE_KEY); // Keep this line to clear user data

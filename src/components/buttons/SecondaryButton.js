@@ -40,7 +40,7 @@ const styles = StyleSheet.create({
     button: {
         paddingVertical: 14,
         paddingHorizontal: 24,
-        borderRadius: 12,
+        borderRadius: 999,
         borderWidth: 1,
         alignItems: 'center',
         justifyContent: 'center',

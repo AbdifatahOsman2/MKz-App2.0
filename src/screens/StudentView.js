@@ -43,13 +43,19 @@ import {
   Square,
   Plus,
 } from 'lucide-react-native';
+import { Linking } from 'react-native';
+import AlrahmaHeader from '../components/AlrahmaHeader';
+import BehaviorSheet from '../components/BehaviorSheet';
+import { withBehaviorScores } from '../services/behaviorScores';
+import { readCacheSync, writeCache } from '../utils/cacheUtils';
 import {
   getStudentById,
   getAllClasses,
   updateStudentRecord,
   updateFamilyNameByCode
 } from '../services/firebase.js';
-import { doc, updateDoc, arrayUnion, arrayRemove, getDoc, deleteDoc } from 'firebase/firestore';
+import { doc, arrayUnion, arrayRemove, getDoc } from 'firebase/firestore';
+import { deleteDoc, updateDoc } from '../services/firestoreWrites';
 import { db } from '../services/firebase.js';
 import { BottomSheetModal } from '../components/modals';
 import { PrimaryButton, SecondaryButton } from '../components/buttons';
@@ -68,8 +74,10 @@ export default function StudentView() {
   const route = useRoute();
   const { studentId } = route.params;
 
-  const [student, setStudent] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const studentCacheKey = `@student_detail_${studentId}`;
+  const initialStudent = readCacheSync(studentCacheKey)?.data || null;
+  const [student, setStudent] = useState(initialStudent);
+  const [loading, setLoading] = useState(!initialStudent);
   const [className, setClassName] = useState(null);
   const [recentLessons, setRecentLessons] = useState([]);
   const [transferModalVisible, setTransferModalVisible] = useState(false);
@@ -89,6 +97,10 @@ export default function StudentView() {
   });
   const [applyToFamily, setApplyToFamily] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [showFamilyCode, setShowFamilyCode] = useState(false);
+  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [behaviorSheetVisible, setBehaviorSheetVisible] = useState(false);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -98,24 +110,21 @@ export default function StudentView() {
 
   const loadStudent = async () => {
     try {
-      setLoading(true);
-      const studentData = await getStudentById(studentId);
+      // Never block an already-rendered profile with a full-screen spinner on focus return
+      if (!student && !readCacheSync(studentCacheKey)?.data) {
+        setLoading(true);
+      }
+      const [studentData] = await withBehaviorScores([await getStudentById(studentId)]);
       setStudent(studentData);
+      writeCache(studentCacheKey, studentData);
 
-      // Fetch class name if student has a classId
+      // Fetch class name if student has a classId (non-blocking)
       if (studentData.classId) {
-        try {
-          const classRef = doc(db, 'classes', studentData.classId);
-          const classSnap = await getDoc(classRef);
-          if (classSnap.exists()) {
-            setClassName(classSnap.data().name || 'Unknown Class');
-          } else {
-            setClassName('Class not found');
-          }
-        } catch (err) {
-          console.error('Error fetching class name:', err);
-          setClassName('Error loading class');
-        }
+        getDoc(doc(db, 'classes', studentData.classId))
+          .then((classSnap) => {
+            setClassName(classSnap.exists() ? classSnap.data().name || 'Unknown Class' : 'Class not found');
+          })
+          .catch(() => setClassName('Error loading class'));
       } else {
         setClassName(null);
       }
@@ -365,615 +374,554 @@ export default function StudentView() {
   };
 
   const handleDeleteStudent = () => {
-    Alert.alert(
-      'Delete Student?',
-      `Are you sure you want to delete "${studentName}"?\n\nThis will:\n• Remove all attendance records\n• Remove all lesson history\n• Remove all behavior incidents\n• Remove from assigned class\n• This action cannot be undone`,
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              // Remove from class if assigned
-              if (student.classId) {
-                const classRef = doc(db, 'classes', student.classId);
-                await updateDoc(classRef, {
-                  students: arrayRemove(studentId),
-                });
-              }
+    setDeleteModalVisible(true);
+  };
 
-              // Delete student document
-              const studentRef = doc(db, 'students', studentId);
-              await deleteDoc(studentRef);
-
-              // Clear cache
-              await AsyncStorage.removeItem('students_cache');
-              await AsyncStorage.removeItem('students_cache_timestamp');
-
-              Alert.alert('Success', 'Student deleted successfully');
-              navigation.navigate('MainTabs', { screen: 'Students' });
-            } catch (error) {
-              console.error('Error deleting student:', error);
-              Alert.alert('Error', 'Failed to delete student. Please try again.');
-            }
-          },
-        },
-      ]
-    );
+  const confirmDeleteStudent = async () => {
+    try {
+      setDeleting(true);
+      if (student.classId) {
+        const classRef = doc(db, 'classes', student.classId);
+        await updateDoc(classRef, {
+          students: arrayRemove(studentId),
+        });
+      }
+      const studentRef = doc(db, 'students', studentId);
+      await deleteDoc(studentRef);
+      await AsyncStorage.removeItem('students_cache');
+      await AsyncStorage.removeItem('students_cache_timestamp');
+      setDeleteModalVisible(false);
+      Alert.alert('Success', 'Student deleted successfully');
+      navigation.navigate('MainTabs', { screen: 'Students' });
+    } catch (error) {
+      console.error('Error deleting student:', error);
+      Alert.alert('Error', 'Failed to delete student. Please try again.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <ChevronLeft size={24} color={theme.primary} />
-        </TouchableOpacity>
-        <Text style={[theme.typography.h2, { color: theme.primary, flex: 1 }]}>
-          Student Profile
-        </Text>
-      </View>
-
       <ScrollView
         style={styles.content}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 12, paddingBottom: 120, gap: 12 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Profile Card */}
-        <View style={[styles.profileCard, { backgroundColor: theme.card, ...theme.shadows.md }]}>
-          <View style={styles.profileHeader}>
-            <View style={[styles.avatar, { backgroundColor: theme.secondaryGreen }]}>
-              <User size={28} color={theme.white} />
-            </View>
-            <View style={styles.profileInfo}>
-              <View style={styles.nameRow}>
-                <Text style={[theme.typography.h1, { color: theme.primary, flex: 1 }]}>
-                  {studentName}
-                </Text>
-                {isTeacher && (
-                  <TouchableOpacity
-                    onPress={handleOpenEditModal}
-                    style={[
-                      styles.editButton,
-                      {
-                        backgroundColor: theme.primary + '08',
-                        borderWidth: 1,
-                        borderColor: theme.primary + '20',
-                      }
-                    ]}
-                    activeOpacity={0.6}
-                  >
-                    <Edit2 size={16} color={theme.primary} strokeWidth={2} />
-                  </TouchableOpacity>
-                )}
-              </View>
-              <View style={styles.profileMeta}>
-                <View style={[styles.badge, { backgroundColor: getDisplayValue(student.status, 'active') === 'active' ? theme.success + '20' : theme.error + '20' }]}>
-                  <Text style={[theme.typography.caption, {
-                    color: getDisplayValue(student.status, 'active') === 'active' ? theme.success : theme.error,
-                    fontWeight: '600',
-                    textTransform: 'capitalize'
-                  }]}>
-                    {getDisplayValue(student.status, 'Active')}
-                  </Text>
-                </View>
-                <View style={[styles.badge, { backgroundColor: theme.secondaryGreen + '20' }]}>
-                  <Text style={[theme.typography.caption, { color: theme.secondaryGreen, fontWeight: '600' }]}>
-                    {getDisplayValue(student.studyType, 'Quran')}
-                  </Text>
-                </View>
-                {student.className && (
-                  <View style={[styles.badge, { backgroundColor: theme.primary + '10' }]}>
-                    <Text style={[theme.typography.caption, { color: theme.primary, fontWeight: '600' }]}>
-                      {getDisplayValue(student.className)}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </View>
-          </View>
+        {/* Branded Alrahma Header (Boards 14 & 15) */}
+        <AlrahmaHeader
+          title="Student profile"
+          titleSize={30}
+          logoSize={56}
+          showBack
+          onBack={() => navigation.goBack()}
+        />
 
-          {/* Student Details */}
-          <View style={[styles.detailsSection, { borderTopColor: theme.border }]}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              STUDENT INFORMATION
-            </Text>
-            <View style={styles.detailsGrid}>
-              {student.firstName && (
-                <View style={styles.detailItem}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>First Name</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>
-                    {student.firstName}
-                  </Text>
-                </View>
-              )}
-              {student.lastName && (
-                <View style={styles.detailItem}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Last Name</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>
-                    {student.lastName}
-                  </Text>
-                </View>
-              )}
-              {student.age && (
-                <View style={styles.detailItem}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Age</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>
-                    {student.age} years
-                  </Text>
-                </View>
-              )}
-              {student.gender && (
-                <View style={styles.detailItem}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Gender</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>
-                    {student.gender}
-                  </Text>
-                </View>
-              )}
-              {student.familyCode && (
-                <View style={styles.detailItem}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Family Code</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 4 }]}>
-                    {student.familyCode}
-                  </Text>
-                </View>
-              )}
-              {student.schedule && (
-                <View style={styles.detailItem}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Schedule</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                    {getDisplayValue(student.schedule, 'morning').toLowerCase() === 'afternoon' ? (
-                      <Sunset size={16} color="#F59E0B" />
-                    ) : (
-                      <Sunrise size={16} color="#3B82F6" />
-                    )}
-                    <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginLeft: 6, textTransform: 'capitalize' }]}>
-                      {getDisplayValue(student.schedule, 'Morning')}
-                    </Text>
-                  </View>
-                </View>
-              )}
+        {/* Student Identity Card with Edit Pill */}
+        <View style={{ backgroundColor: theme.card, borderRadius: 22, padding: 16 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 28, letterSpacing: -0.5, color: theme.ink }}>
+                {studentName}
+              </Text>
+              <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted, marginTop: 2 }}>
+                {getDisplayValue(student.status, 'Active')} · {getDisplayValue(student.studyType, 'Quran')}
+                {className ? ` · ${className}` : ''}
+              </Text>
             </View>
-
-            {/* Achievements Section */}
-            {student.hasCompletedArabic && (
-              <View style={[styles.achievementSection, { marginTop: 16 }]}>
-                <View style={[styles.achievementBadge, { backgroundColor: theme.success + '15', borderColor: theme.success }]}>
-                  <CheckCircle size={18} color={theme.success} />
-                  <Text style={[theme.typography.body, { color: theme.success, marginLeft: 8, fontWeight: '600' }]}>
-                    Completed Arabic Program
-                  </Text>
-                </View>
-              </View>
+            {isTeacher && (
+              <TouchableOpacity
+                onPress={handleOpenEditModal}
+                activeOpacity={0.75}
+                style={{
+                  minHeight: 44,
+                  borderRadius: 999,
+                  backgroundColor: theme.background,
+                  paddingHorizontal: 18,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 15, color: theme.ink }}>Edit</Text>
+              </TouchableOpacity>
             )}
           </View>
+        </View>
 
-          {/* Parent Contact */}
-          {(student.parentName || student.parentPhone) && (
-            <View style={[styles.contactSection, { borderTopColor: theme.border }]}>
-              <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-                PARENT / GUARDIAN INFORMATION
+        {/* Exact 3-button CTA Row (Boards 14 & 15): Navy Add lesson + White Attendance + White Behavior */}
+        {isTeacher && (
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('LessonForm', { studentId: student.id })}
+              activeOpacity={0.85}
+              style={{
+                flex: 1,
+                minHeight: 48,
+                borderRadius: 999,
+                backgroundColor: theme.navy,
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingHorizontal: 10,
+              }}
+            >
+              <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 14, color: '#FFFFFF' }}>
+                Add lesson
               </Text>
-              {student.parentName && (
-                <View style={styles.contactInfoRow}>
-                  <View style={[styles.contactIcon, { backgroundColor: theme.primary + '10' }]}>
-                    <Users size={18} color={theme.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[theme.typography.caption, { color: theme.muted }]}>Parent Name</Text>
-                    <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 2 }]}>
-                      {student.parentName}
-                    </Text>
-                  </View>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('AttendanceView', { studentId: student.id })}
+              activeOpacity={0.8}
+              style={{
+                flex: 1,
+                minHeight: 48,
+                borderRadius: 999,
+                backgroundColor: theme.card,
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingHorizontal: 10,
+              }}
+            >
+              <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 14, color: theme.ink }}>
+                Attendance
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setBehaviorSheetVisible(true)}
+              activeOpacity={0.8}
+              style={{
+                flex: 1,
+                minHeight: 48,
+                borderRadius: 999,
+                backgroundColor: theme.card,
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingHorizontal: 10,
+              }}
+            >
+              <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 14, color: theme.ink }}>
+                Behavior
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Suspension Warning */}
+        {student.suspendedUntil && new Date(student.suspendedUntil) > new Date() && (
+          <View style={[styles.warningSection, { backgroundColor: theme.redSoft, borderLeftColor: theme.red, borderRadius: 16 }]}>
+            <AlertCircle size={20} color={theme.red} />
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 14, color: theme.red }}>
+                Student suspended
+              </Text>
+              <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.red, marginTop: 2 }}>
+                Until {formatDate(student.suspendedUntil)}
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Student Information (Grouped Clean Card — Boards 14 & 15) */}
+        <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginTop: 6 }}>
+          Student information
+        </Text>
+        <View style={{ backgroundColor: theme.card, borderRadius: 22, paddingVertical: 10, paddingHorizontal: 16, gap: 6 }}>
+          {[
+            student.firstName ? { label: 'First name', value: student.firstName } : null,
+            student.lastName ? { label: 'Last name', value: student.lastName } : null,
+            student.age ? { label: 'Age', value: `${student.age} years` } : null,
+            student.gender ? { label: 'Gender', value: student.gender } : null,
+            student.familyCode
+              ? {
+                  label: 'Family code',
+                  value: showFamilyCode ? student.familyCode : 'Hidden for privacy',
+                  action: showFamilyCode ? 'Hide' : 'Show',
+                  onPress: () => setShowFamilyCode((prev) => !prev),
+                }
+              : null,
+            student.schedule ? { label: 'Schedule', value: getDisplayValue(student.schedule, 'Morning') } : null,
+          ]
+            .filter(Boolean)
+            .map((row, i) => (
+              <View
+                key={i}
+                style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>
+                    {row.label}
+                  </Text>
+                  <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
+                    {row.value}
+                  </Text>
                 </View>
-              )}
-              {student.parentPhone && (
-                <View style={[styles.contactInfoRow, { marginTop: 12 }]}>
-                  <View style={[styles.contactIcon, { backgroundColor: theme.success + '10' }]}>
-                    <Phone size={18} color={theme.success} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[theme.typography.caption, { color: theme.muted }]}>Contact Number</Text>
-                    <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600', marginTop: 2 }]}>
+                {row.action ? (
+                  <TouchableOpacity onPress={row.onPress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: theme.navy }}>
+                      {row.action}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ))}
+        </View>
+
+        {/* Parent / Guardian Card with Call Action */}
+        {(student.parentName || student.parentPhone) && (
+          <>
+            <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginTop: 6 }}>
+              Parent / guardian
+            </Text>
+            <View style={{ backgroundColor: theme.card, borderRadius: 22, paddingVertical: 10, paddingHorizontal: 16, gap: 6 }}>
+              {student.parentName ? (
+                <View style={{ minHeight: 44, justifyContent: 'center' }}>
+                  <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>
+                    Parent name
+                  </Text>
+                  <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
+                    {student.parentName}
+                  </Text>
+                </View>
+              ) : null}
+              {student.parentPhone ? (
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
+                  <View>
+                    <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>
+                      Contact number
+                    </Text>
+                    <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
                       {student.parentPhone}
                     </Text>
                   </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const digits = String(student.parentPhone).replace(/\D/g, '');
+                      if (digits) Linking.openURL(`tel:${digits}`);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 13, color: theme.navy }}>
+                      Call
+                    </Text>
+                  </TouchableOpacity>
                 </View>
-              )}
+              ) : null}
             </View>
-          )}
+          </>
+        )}
 
-          {/* Suspension Warning */}
-          {student.suspendedUntil && new Date(student.suspendedUntil) > new Date() && (
-            <View style={[styles.warningSection, { backgroundColor: theme.error + '10', borderLeftColor: theme.error }]}>
-              <AlertCircle size={20} color={theme.error} />
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={[theme.typography.body, { color: theme.error, fontWeight: '600' }]}>
-                  Student Suspended
+        {/* Progress Card — Quran (Board 14) or Arabic (Board 15) */}
+        <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginTop: 6 }}>
+          {getDisplayValue(student.studyType) === 'Quran' ? 'Quran progress' : 'Progress'}
+        </Text>
+
+        {getDisplayValue(student.studyType) === 'Quran' && student.quranProgress && (() => {
+          const currentSurah = getSurahByNumber(student.quranProgress.currentSurah || 1);
+          const curAyah = Number(student.quranProgress.currentAyah || 1);
+          const maxAyah = Number(currentSurah?.ayahCount || 7);
+          const pct = Math.min(100, Math.round((curAyah / maxAyah) * 100));
+          return (
+            <View style={{ backgroundColor: theme.card, borderRadius: 22, padding: 16 }}>
+              <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>
+                Current surah · {student.quranProgress.currentSurah || 1}
+              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 28, letterSpacing: -0.5, color: theme.ink }}>
+                  {currentSurah?.name || 'Al-Fatihah'}
                 </Text>
-                <Text style={[theme.typography.caption, { color: theme.error, marginTop: 2 }]}>
-                  Until: {formatDate(student.suspendedUntil)}
-                </Text>
+                {currentSurah?.arabic ? (
+                  <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 24, color: theme.ink }}>
+                    {currentSurah.arabic}
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 14, color: theme.ink, marginTop: 8 }}>
+                Current ayah {curAyah} of {maxAyah}
+              </Text>
+              <View style={{ height: 8, borderRadius: 9, backgroundColor: theme.track, marginTop: 10, overflow: 'hidden' }}>
+                <View style={{ width: `${pct}%`, height: 8, borderRadius: 9, backgroundColor: theme.green }} />
               </View>
             </View>
-          )}
-        </View>
+          );
+        })()}
 
-        {/* Quick Actions - Only for Teachers/Admin */}
-        {isTeacher && (
-          <View style={styles.section}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              QUICK ACTIONS
-            </Text>
-            <View style={styles.actionsRow}>
-              <TouchableOpacity
-                style={[
-                  styles.actionButton,
-                  {
-                    backgroundColor: isDark
-                      ? theme.secondaryGreen + '20'
-                      : theme.secondaryGreen,
-                    borderWidth: isDark ? 1.5 : 0,
-                    borderColor: isDark ? theme.secondaryGreen + '40' : 'transparent',
-                  },
-                ]}
-                onPress={() => navigation.navigate('LessonForm', { studentId: student.id })}
-                activeOpacity={0.7}
-              >
-                <Plus size={20} color={isDark ? theme.secondaryGreen : theme.white} strokeWidth={2.5} />
-                <Text style={[theme.typography.body, { color: isDark ? theme.secondaryGreen : theme.white, marginLeft: 8, fontWeight: '600' }]}>
-                  Add Lesson
+        {getDisplayValue(student.studyType) !== 'Quran' && (() => {
+          const completedCount = student.arabicProgress
+            ? ARABIC_CATEGORIES.filter((cat) => student.arabicProgress[cat.id] === 'completed').length
+            : 0;
+          const totalCount = ARABIC_CATEGORIES.length;
+          const pct = Math.round((completedCount / totalCount) * 100);
+          return (
+            <View style={{ backgroundColor: theme.card, borderRadius: 22, padding: 16 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 22, letterSpacing: -0.5, color: theme.ink }}>
+                  {pct}% complete
                 </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.actionButton, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }]}
-                onPress={() => navigation.navigate('AttendanceView', { studentId: student.id })}
-                activeOpacity={0.7}
-              >
-                <Calendar size={20} color={theme.primary} />
-                <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                  Attendance
+                <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>
+                  {completedCount} of {totalCount} skills
                 </Text>
-              </TouchableOpacity>
+              </View>
+              <View style={{ height: 8, borderRadius: 9, backgroundColor: theme.track, marginTop: 10, overflow: 'hidden' }}>
+                <View style={{ width: `${pct}%`, height: 8, borderRadius: 9, backgroundColor: theme.green }} />
+              </View>
             </View>
+          );
+        })()}
+
+        {/* Recent Lessons (Boards 14 & 15) */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+          <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink }}>
+            Recent lessons
+          </Text>
+          {(student.lessons || []).length > 0 && (
             <TouchableOpacity
-              style={[styles.actionButtonFull, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, marginTop: 12 }]}
-              onPress={() => navigation.navigate('BehaviorView', { studentId: student.id })}
-              activeOpacity={0.7}
+              onPress={() => navigation.navigate('AllLessons', { studentId: student.id })}
+              activeOpacity={0.75}
+              style={{
+                minHeight: 40,
+                borderRadius: 999,
+                backgroundColor: theme.card,
+                paddingHorizontal: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
-              <TrendingUp size={20} color={theme.primary} />
-              <Text style={[theme.typography.body, { color: theme.primary, marginLeft: 8, fontWeight: '600' }]}>
-                View Behavior
+              <Text style={{ fontFamily: 'Figtree_600SemiBold', fontSize: 13, color: theme.ink }}>
+                View all ({(student.lessons || []).length})
               </Text>
             </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Progress Section */}
-        <View style={styles.section}>
-          <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-            PROGRESS
-          </Text>
-
-          {/* Quran Progress */}
-          {getDisplayValue(student.studyType) === 'Quran' && student.quranProgress && (() => {
-            const currentSurah = getSurahByNumber(student.quranProgress.currentSurah || 1);
-            const completedSurahs = student.quranProgress.completedSurahs || [];
-            const totalCompleted = completedSurahs.length;
-
-            return (
-              <View style={[
-                styles.progressCard,
-                {
-                  backgroundColor: theme.secondaryGreen + '10',
-                  borderLeftWidth: 4,
-                  borderLeftColor: theme.secondaryGreen,
-                  padding: 16,
-                  ...theme.shadows.md
-                }
-              ]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
-                  <BookOpen size={20} color={theme.secondaryGreen} strokeWidth={2.5} />
-                  <Text style={[theme.typography.h3, { color: theme.primary, marginLeft: 8 }]}>
-                    Quran Progress
-                  </Text>
-                </View>
-
-                <View style={[styles.progressRow, { marginBottom: 12 }]}>
-                  <Text style={[theme.typography.body, { color: theme.muted }]}>Current Surah</Text>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={[theme.typography.h3, { color: theme.secondaryGreen, fontWeight: '700' }]}>
-                      {currentSurah?.name || 'Al-Fatihah'}
-                    </Text>
-                    <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 2 }]}>
-                      Surah {student.quranProgress.currentSurah || 1}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={[styles.progressRow, { marginBottom: 12 }]}>
-                  <Text style={[theme.typography.body, { color: theme.muted }]}>Current Ayah</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
-                    {student.quranProgress.currentAyah || 1} / {currentSurah?.ayahCount || 7}
-                  </Text>
-                </View>
-
-
-              </View>
-            );
-          })()}
-
-          {/* Arabic Progress */}
-          {getDisplayValue(student.studyType) !== 'Quran' && student.arabicProgress && (() => {
-            const completedCount = ARABIC_CATEGORIES.filter(cat =>
-              student.arabicProgress[cat.id] === 'completed'
-            ).length;
-            const totalCount = ARABIC_CATEGORIES.length;
-            const progressPercent = Math.round((completedCount / totalCount) * 100);
-
-            return (
-              <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm, padding: 16 }]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <Text style={[theme.typography.h3, { color: theme.primary }]}>
-                    {progressPercent}% Complete
-                  </Text>
-                  <Text style={[theme.typography.body, { color: theme.muted }]}>
-                    {completedCount}/{totalCount} Skills
-                  </Text>
-                </View>
-                <View style={{ height: 10, backgroundColor: theme.border, borderRadius: 5, overflow: 'hidden' }}>
-                  <View
-                    style={{
-                      height: '100%',
-                      width: `${progressPercent}%`,
-                      backgroundColor: theme.success,
-                      borderRadius: 5
-                    }}
-                  />
-                </View>
-              </View>
-            );
-          })()}
+          )}
         </View>
 
-        {/* Recent Lessons */}
-        {recentLessons.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={[theme.typography.caption, { color: theme.muted }]}>
-                RECENT LESSONS
-              </Text>
-              {(student.lessons || []).length > 0 && (
-                <TouchableOpacity
-                  style={[styles.viewAllButton, {
-                    backgroundColor: theme.secondaryGreen + '15',
-                    borderColor: theme.secondaryGreen,
-                  }]}
-                  onPress={() => navigation.navigate('AllLessons', { studentId: student.id })}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewAllText, { color: theme.secondaryGreen }]}>
-                    View All ({(student.lessons || []).length})
-                  </Text>
-                  <ChevronRight size={16} color={theme.secondaryGreen} strokeWidth={3} />
-                </TouchableOpacity>
-              )}
-            </View>
-            {recentLessons.map((lesson, index) => (
-              <View
-                key={index}
-                style={[
-                  styles.lessonCard,
-                  { backgroundColor: theme.card, ...theme.shadows.sm, borderLeftColor: lesson.type === 'Quran' ? theme.secondaryGreen : theme.info },
-                ]}
-              >
-                <View style={styles.lessonHeader}>
-                  <View style={[styles.lessonBadge, { backgroundColor: lesson.type === 'Quran' ? theme.secondaryGreen + '20' : theme.info + '20' }]}>
-                    <Text style={[theme.typography.caption, { color: lesson.type === 'Quran' ? theme.secondaryGreen : theme.info, fontWeight: '600' }]}>
-                      {lesson.type}
-                    </Text>
-                  </View>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>
-                    {lesson.date ? new Date(lesson.date.seconds * 1000).toLocaleDateString() : 'N/A'}
-                  </Text>
-                </View>
-                <Text style={[theme.typography.body, { color: theme.primary, marginTop: 6 }]}>
-                  {formatLessonForDisplay(lesson)}
-                </Text>
-                {lesson.status && (
-                  <View style={{ marginTop: 8 }}>
-                    <Text style={[theme.typography.caption, {
-                      color: lesson.status === 'completed' ? theme.success : lesson.status === 'needs_help' ? theme.error : theme.warning,
-                      textTransform: 'capitalize'
-                    }]}>
-                      {lesson.status.replace('_', ' ')}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            ))}
-          </View>
-        )}
-
-
-
-        {/* Quran Memorization */}
-        {student.quranMemorization && student.quranMemorization.length > 0 && (
-          <View style={styles.section}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              QURAN MEMORIZATION
+        {recentLessons.length === 0 ? (
+          <View style={{ backgroundColor: theme.card, borderRadius: 22, padding: 16 }}>
+            <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 20, letterSpacing: -0.5, color: theme.ink }}>
+              No lessons yet
             </Text>
-            <View style={[styles.progressCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-              <Text style={[theme.typography.body, { color: theme.primary, fontWeight: '600' }]}>
-                Memorized Portions
-              </Text>
-              <Text style={[theme.typography.body, { color: theme.success, marginTop: 8, fontSize: 16 }]}>
-                {student.quranMemorization.length} {student.quranMemorization.length === 1 ? 'portion' : 'portions'} memorized
-              </Text>
-            </View>
+            <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted, marginTop: 2 }}>
+              Lessons you add will show here.
+            </Text>
           </View>
-        )}
-
-
-
-        {/* Teacher Comments */}
-        {teacherComments.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={[theme.typography.caption, { color: theme.muted }]}>
-                TEACHER COMMENTS
-              </Text>
-            </View>
-            {teacherComments.map((comment, index) => (
+        ) : (
+          recentLessons.map((lesson, idx) => {
+            const passed =
+              lesson.status === 'passed' ||
+              lesson.status === 'completed' ||
+              lesson.content?.memorization === 'passed';
+            return (
               <View
-                key={index}
-                style={[styles.commentCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
+                key={idx}
+                style={{
+                  backgroundColor: theme.card,
+                  borderRadius: 22,
+                  paddingVertical: 13,
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                }}
               >
-                <View style={styles.commentHeader}>
-                  <MessageSquare size={16} color={theme.primary} />
-                  <Text style={[theme.typography.caption, { color: theme.muted, marginLeft: 6 }]}>
-                    {formatDate(comment.date)}
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
+                    {formatLessonForDisplay(lesson)}
+                  </Text>
+                  <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted, marginTop: 2 }}>
+                    {lesson.type || getDisplayValue(student.studyType, 'Quran')}
+                    {lesson.date?.seconds
+                      ? ` · ${new Date(lesson.date.seconds * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' })}`
+                      : ''}
                   </Text>
                 </View>
-                <Text style={[theme.typography.body, { color: theme.primary, marginTop: 8 }]}>
-                  {comment.comment}
+                <Text
+                  style={{
+                    fontFamily: 'Figtree_700Bold',
+                    fontSize: 13,
+                    color: passed ? theme.green : theme.amber,
+                  }}
+                >
+                  {passed ? 'Passed' : 'Needs help'}
                 </Text>
               </View>
-            ))}
-          </View>
+            );
+          })
         )}
 
         {/* Account Information */}
-        <View style={styles.section}>
-          <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-            ACCOUNT INFORMATION
-          </Text>
-          <View style={[styles.infoCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}>
-            <View style={styles.infoRow}>
-              <Info size={16} color={theme.muted} />
-              <View style={{ flex: 1, marginLeft: 8 }}>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Enrolled Since</Text>
-                <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
-                  {formatDate(student.createdAt)}
-                </Text>
-              </View>
-            </View>
-            <View style={[styles.infoRow, { marginTop: 12 }]}>
-              <Clock size={16} color={theme.muted} />
-              <View style={{ flex: 1, marginLeft: 8 }}>
-                <Text style={[theme.typography.caption, { color: theme.muted }]}>Last Updated</Text>
-                <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
-                  {formatDate(student.updatedAt)}
-                </Text>
-              </View>
-            </View>
-            {student.classId && (
-              <View style={[styles.infoRow, { marginTop: 12 }]}>
-                <BookOpen size={16} color={theme.muted} />
-                <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Class</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
-                    {className || 'Loading...'}
-                  </Text>
-                  <Text style={[theme.typography.caption, { color: theme.muted, marginTop: 2, fontSize: 11 }]}>
-                    ID: {student.classId}
-                  </Text>
-                </View>
-              </View>
-            )}
-            {student.teacherId && (
-              <View style={[styles.infoRow, { marginTop: 12 }]}>
-                <User size={16} color={theme.muted} />
-                <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Assigned Teacher</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2, fontSize: 12 }]}>
-                    {student.teacherId}
-                  </Text>
-                </View>
-              </View>
-            )}
-            {student.behaviorMonth && (
-              <View style={[styles.infoRow, { marginTop: 12 }]}>
-                <Shield size={16} color={theme.muted} />
-                <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Behavior Period</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
-                    {student.behaviorMonth}
-                  </Text>
-                </View>
-              </View>
-            )}
-            {student.lastBehaviorReset && (
-              <View style={[styles.infoRow, { marginTop: 12 }]}>
-                <Calendar size={16} color={theme.muted} />
-                <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={[theme.typography.caption, { color: theme.muted }]}>Last Behavior Reset</Text>
-                  <Text style={[theme.typography.body, { color: theme.primary, marginTop: 2 }]}>
-                    {formatDate(student.lastBehaviorReset)}
-                  </Text>
-                </View>
-              </View>
-            )}
+        <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginTop: 6 }}>
+          Account information
+        </Text>
+        <View style={{ backgroundColor: theme.card, borderRadius: 22, paddingVertical: 10, paddingHorizontal: 16, gap: 6 }}>
+          <View style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>Enrolled since</Text>
+            <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>{formatDate(student.createdAt)}</Text>
           </View>
+          {className ? (
+            <View style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted }}>Class</Text>
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>{className}</Text>
+            </View>
+          ) : null}
         </View>
 
-        {/* Student Management Actions - Teachers & Admins */}
+        {/* Student Management */}
         {isTeacher && (
-          <View style={styles.managementSection}>
-            <Text style={[theme.typography.caption, { color: theme.muted, marginBottom: 12 }]}>
-              STUDENT MANAGEMENT
+          <>
+            <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 17, color: theme.ink, marginTop: 6 }}>
+              Student management
             </Text>
-
-            {/* Transfer */}
             <TouchableOpacity
-              style={[styles.managementCard, { backgroundColor: theme.card, ...theme.shadows.sm }]}
               onPress={handleOpenTransferModal}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
+              style={{
+                backgroundColor: theme.card,
+                borderRadius: 22,
+                paddingVertical: 13,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
             >
-              <View style={[styles.managementIconContainer, { backgroundColor: theme.info + '15' }]}>
-                <ArrowRightLeft size={20} color={theme.info} strokeWidth={2} />
+              <View>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
+                  Transfer student
+                </Text>
+                <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted, marginTop: 2 }}>
+                  Move to a different class
+                </Text>
               </View>
-              <View style={styles.managementTextContainer}>
-                <Text style={[styles.managementLabel, { color: theme.primary }]}>Transfer Student</Text>
-                <Text style={[styles.managementDesc, { color: theme.muted }]}>Move to a different class</Text>
-              </View>
-              <ChevronRight size={18} color={theme.muted} strokeWidth={2} />
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 20, color: theme.ink }}>›</Text>
             </TouchableOpacity>
-
-            {/* Delete */}
             <TouchableOpacity
-              style={[styles.managementCard, { backgroundColor: theme.card, ...theme.shadows.sm, marginTop: 10 }]}
               onPress={handleDeleteStudent}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
+              style={{
+                backgroundColor: theme.card,
+                borderRadius: 22,
+                paddingVertical: 13,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
             >
-              <View style={[styles.managementIconContainer, { backgroundColor: theme.error + '15' }]}>
-                <Trash2 size={20} color={theme.error} strokeWidth={2} />
+              <View>
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
+                  Delete student
+                </Text>
+                <Text style={{ fontFamily: 'Figtree_400Regular', fontSize: 13, color: theme.muted, marginTop: 2 }}>
+                  Permanently remove all records
+                </Text>
               </View>
-              <View style={styles.managementTextContainer}>
-                <Text style={[styles.managementLabel, { color: theme.error }]}>Delete Student</Text>
-                <Text style={[styles.managementDesc, { color: theme.muted }]}>Permanently remove all records</Text>
-              </View>
-              <ChevronRight size={18} color={theme.muted} strokeWidth={2} />
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 20, color: theme.red }}>›</Text>
             </TouchableOpacity>
-          </View>
+          </>
         )}
       </ScrollView>
+
+      {/* Record Behavior Slide-Up Bottom Sheet (Board 11) */}
+      <BehaviorSheet
+        visible={behaviorSheetVisible}
+        onClose={() => setBehaviorSheetVisible(false)}
+        student={student}
+        onSaved={() => loadStudent()}
+        showHistory
+      />
+
+      {/* Delete Student Confirmation Pop-up (Board 16) */}
+      <Modal
+        visible={deleteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDeleteModalVisible(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(10,14,24,0.6)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 28,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              backgroundColor: theme.card,
+              borderRadius: 28,
+              padding: 24,
+              alignItems: 'center',
+            }}
+          >
+            <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 22, color: theme.ink, textAlign: 'center' }}>
+              Delete {studentName}?
+            </Text>
+            <Text
+              style={{
+                fontFamily: 'Figtree_400Regular',
+                fontSize: 14,
+                lineHeight: 21,
+                color: theme.muted,
+                textAlign: 'center',
+                marginTop: 10,
+                marginBottom: 18,
+              }}
+            >
+              This permanently removes the student and all their lessons, attendance and behavior records. You can’t undo this.
+            </Text>
+            <TouchableOpacity
+              onPress={confirmDeleteStudent}
+              disabled={deleting}
+              activeOpacity={0.85}
+              style={{
+                width: '100%',
+                height: 50,
+                borderRadius: 999,
+                backgroundColor: '#A93226',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {deleting ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: '#FFFFFF' }}>
+                  Delete student
+                </Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setDeleteModalVisible(false)}
+              disabled={deleting}
+              activeOpacity={0.8}
+              style={{
+                width: '100%',
+                height: 50,
+                borderRadius: 999,
+                backgroundColor: isDark ? theme.background : '#EEF0F4',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 8,
+              }}
+            >
+              <Text style={{ fontFamily: 'Figtree_700Bold', fontSize: 15, color: theme.ink }}>
+                Cancel
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Transfer Student Modal */}
       <Modal
         visible={transferModalVisible}
         transparent={true}
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setTransferModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
           <TouchableOpacity
-            style={styles.modalBackdrop}
+            style={StyleSheet.absoluteFill}
             activeOpacity={1}
             onPress={() => setTransferModalVisible(false)}
           />
@@ -1275,6 +1223,8 @@ export default function StudentView() {
 }
 
 const styles = StyleSheet.create({
+  checkboxContainer: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  checkboxLabel: {},
   container: {
     flex: 1,
   },
@@ -1587,27 +1537,14 @@ const styles = StyleSheet.create({
   // Transfer Modal Styles
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    backgroundColor: 'rgba(10,14,24,0.6)',
   },
   modalContent: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '80%',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.15,
-        shadowRadius: 12,
-      },
-      android: {
-        elevation: 16,
-      },
-    }),
+    borderRadius: 28,
+    maxHeight: '85%',
+    overflow: 'hidden',
   },
   modalHeader: {
     flexDirection: 'row',

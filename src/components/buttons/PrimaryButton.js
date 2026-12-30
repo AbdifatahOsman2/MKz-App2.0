@@ -18,7 +18,7 @@ export const PrimaryButton = ({
             style={[
                 styles.button,
                 {
-                    backgroundColor: theme.secondaryGreen,
+                    backgroundColor: theme.navy,
                     opacity: disabled || loading ? 0.6 : 1,
                 },
                 fullWidth && styles.fullWidth,
@@ -44,7 +44,7 @@ const styles = StyleSheet.create({
     button: {
         paddingVertical: 14,
         paddingHorizontal: 24,
-        borderRadius: 12,
+        borderRadius: 999,
         alignItems: 'center',
         justifyContent: 'center',
         minHeight: 50,

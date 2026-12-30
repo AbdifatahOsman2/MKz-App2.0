@@ -12,6 +12,7 @@
       "distribution": "internal"
     },
     "production": {
+      "environment": "production",
       "node": "22.22.0"
     }
   },
